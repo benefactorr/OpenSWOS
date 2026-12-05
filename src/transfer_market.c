@@ -11,9 +11,15 @@
  * SWOS DOS Reversed by Zlatko Karakaš (https://github.com/zlatkok)
  */
 #include "transfer_market.h"
+#include "player_profile.h"
+#include "swos_identity_runtime.h"
 #include "endian_helpers.h"
 #include "game_types.h"
 #include "menu_system.h"
+#include "portrait_menu.h"
+#ifdef SWOS_ANDROID_BUILD
+extern uint8_t _currentMenu[];
+#endif
 #include "menus.h"
 #include "string_utils.h"
 #include "text_render.h"
@@ -1314,97 +1320,138 @@ int16_t PickRandomEligibleSwapPlayerOrdinalFromTeam(TeamFileEx *teamBlock, int16
     return -1;  /* not found */
 }
 
-/* ================================================================
- * FindPlayerOnTransferMarket  (SWOS2.s line 73022)
- *
- * Linear search in playersOnTransferMarket[] for playerId.
- *
- * Asm register convention:
- *   in:  d1.w = playerId
- *   out: d0.w = 0 (found, Z=1), 1 (not found, Z=0)
- *        d2.w = index of found entry  (only valid when found)
- *        a1   = pointer to found entry (only valid when found)
- *
- * C returns: 0 = found, 1 = not found
- * ================================================================ */
-__attribute__((used, externally_visible))
-int16_t FindPlayerOnTransferMarket(uint16_t playerId)
+/* The legacy menus and offer generator use physical squad slots. Resolve
+ * those slots from persistent identities whenever the list is consumed. */
+char _transferListedPlayerIds[CAREER_MAX_TRANSFER_LIST][MODERN_ID_LEN];
+extern uint8_t _currentMatchPlayers[];
+
+static int transfer_list_player_id(uint16_t slot, char id[MODERN_ID_LEN])
 {
-    uint16_t count = _numPlayersOnTransferMarket;
-    uint16_t *p;
-    uint16_t i;
+#ifdef SWOS_SDL_BUILD
+    if (ModernRuntime_Enabled())
+        return ModernRuntime_PlayerUUID(&_careerTeam, slot, id);
+    extern unsigned SWOS_IdentityAgeForClub(unsigned, unsigned, unsigned *, unsigned *);
+    unsigned age, player;
+    if (!SWOS_IdentityAgeForClub(_selTeamNumber, slot, &age, &player) || !player)
+        return 0;
+    snprintf(id, MODERN_ID_LEN, "%u", player);
+    return 1;
+#else
+    snprintf(id, MODERN_ID_LEN, "%u", (unsigned)slot);
+    return 1;
+#endif
+}
 
-    if (count == 0)
-        return 1;
+void Career_ClearTransferList(void)
+{
+    memset(_transferListedPlayerIds, 0, sizeof _transferListedPlayerIds);
+    memset(_playersOnTransferMarket, 0,
+           CAREER_MAX_TRANSFER_LIST * sizeof _playersOnTransferMarket[0]);
+    _numPlayersOnTransferMarket = 0;
+}
 
-    p = _playersOnTransferMarket;
-    for (i = 0; i < count; i++) {
-        if (p[i] == playerId)
-            return 0;   /* found */
+void Career_RefreshTransferList(void)
+{
+    if (!_transferListedPlayerIds[0][0])
+        return;
+
+#ifdef SWOS_SDL_BUILD
+    char first[MODERN_ID_LEN];
+    if (ModernRuntime_Enabled() && !ModernRuntime_PlayerUUID(&_careerTeam, 0, first))
+        return; /* The roster is between projections. */
+#endif
+    char ids[32][MODERN_ID_LEN] = {{0}};
+    for (unsigned i = 0; i < _careerNumPlayers && i < 32; ++i) {
+        unsigned slot = _currentMatchPlayers[i];
+        if (slot < 32)
+            transfer_list_player_id((uint16_t)slot, ids[slot]);
     }
-    return 1;   /* not found */
-}
 
-/* ================================================================
- * AddPlayerToTransferMarket  (SWOS2.s line 72992)
- *
- * Appends a playerId to the transfer market list (max transfer_list_capacity entries: 5, the
- * original's, by default).
- *
- * Asm register convention:
- *   in:  d0.w = playerId
- * ================================================================ */
-__attribute__((used, externally_visible))
-void AddPlayerToTransferMarket(uint16_t playerId)
-{
-    uint16_t count;
-
-    if (_numPlayersOnTransferMarket >= _careerParams.transfer_list_capacity)
-        return;
-
-    count = _numPlayersOnTransferMarket;
-    _playersOnTransferMarket[count] = playerId;
-    _numPlayersOnTransferMarket = count + 1;
-}
-
-/* ================================================================
- * RemovePlayerFromTransferMarket  (SWOS2.s line 73005)
- *
- * Finds and removes a playerId from the transfer market list.
- * Uses shift-left to compact the array.
- *
- * Asm register convention:
- *   in:  d1.w = playerId
- * ================================================================ */
-__attribute__((used, externally_visible))
-void RemovePlayerFromTransferMarket(uint16_t playerId)
-{
-    uint16_t count = _numPlayersOnTransferMarket;
-    uint16_t *p = _playersOnTransferMarket;
-    uint16_t i;
-    int16_t foundIdx = -1;
-
-    /* Find the player */
-    if (count == 0)
-        return;
-    for (i = 0; i < count; i++) {
-        if (p[i] == playerId) {
-            foundIdx = (int16_t)i;
+    uint16_t kept = 0;
+    uint32_t seen = 0;
+    for (unsigned i = 0; i < CAREER_MAX_TRANSFER_LIST && _transferListedPlayerIds[i][0]; ++i) {
+        for (unsigned slot = 0; slot < 32; ++slot) {
+            if ((seen & (UINT32_C(1) << slot)) ||
+                strncmp(_transferListedPlayerIds[i], ids[slot], MODERN_ID_LEN))
+                continue;
+            seen |= UINT32_C(1) << slot;
+            if (kept != i)
+                memcpy(_transferListedPlayerIds[kept], _transferListedPlayerIds[i], MODERN_ID_LEN);
+            _playersOnTransferMarket[kept++] = (uint16_t)slot;
             break;
         }
     }
-    if (foundIdx < 0)
-        return;
+    memset(_transferListedPlayerIds + kept, 0,
+           (CAREER_MAX_TRANSFER_LIST - kept) * MODERN_ID_LEN);
+    memset(_playersOnTransferMarket + kept, 0,
+           (CAREER_MAX_TRANSFER_LIST - kept) * sizeof _playersOnTransferMarket[0]);
+    _numPlayersOnTransferMarket = kept;
+}
 
-    /* Shift entries left to fill gap */
-    {
-        uint16_t remaining = count - (uint16_t)foundIdx - 1;
-        volatile uint16_t *dst = (volatile uint16_t *)&p[foundIdx];
-        uint16_t j;
-        for (j = 0; j < remaining; j++)
-            dst[j] = dst[j + 1];
+int16_t FindPlayerOnTransferMarket(uint16_t playerId)
+{
+    char id[MODERN_ID_LEN] = {0};
+    if (playerId >= 32 || !_transferListedPlayerIds[0][0] ||
+        !transfer_list_player_id(playerId, id))
+        return 1;
+    for (unsigned i = 0; i < CAREER_MAX_TRANSFER_LIST && _transferListedPlayerIds[i][0]; ++i)
+        if (!strncmp(_transferListedPlayerIds[i], id, MODERN_ID_LEN))
+            return 0;
+    return 1;
+}
+
+int AddPlayerToTransferMarket(uint16_t playerId)
+{
+    Career_RefreshTransferList();
+    if (playerId >= 32 || !FindPlayerOnTransferMarket(playerId) ||
+        _numPlayersOnTransferMarket >= _careerParams.transfer_list_capacity)
+        return 0;
+
+    unsigned position = 0;
+    while (position < _careerNumPlayers && position < 32 &&
+           _currentMatchPlayers[position] != playerId)
+        ++position;
+    if (position == _careerNumPlayers || position == 32)
+        return 0;
+
+    char id[MODERN_ID_LEN] = {0};
+    if (!transfer_list_player_id(playerId, id))
+        return 0;
+    uint16_t count = _numPlayersOnTransferMarket++;
+    memcpy(_transferListedPlayerIds[count], id, sizeof id);
+    _playersOnTransferMarket[count] = playerId;
+    return 1;
+}
+
+void RemovePlayerFromTransferMarket(uint16_t playerId)
+{
+    Career_RefreshTransferList();
+    for (uint16_t i = 0; i < _numPlayersOnTransferMarket; ++i) {
+        if (_playersOnTransferMarket[i] != playerId)
+            continue;
+        unsigned remaining = --_numPlayersOnTransferMarket - i;
+        memmove(_transferListedPlayerIds + i, _transferListedPlayerIds + i + 1,
+                remaining * MODERN_ID_LEN);
+        memmove(_playersOnTransferMarket + i, _playersOnTransferMarket + i + 1,
+                remaining * sizeof _playersOnTransferMarket[0]);
+        memset(_transferListedPlayerIds[_numPlayersOnTransferMarket], 0, MODERN_ID_LEN);
+        _playersOnTransferMarket[_numPlayersOnTransferMarket] = 0;
+        return;
     }
-    _numPlayersOnTransferMarket = count - 1;
+}
+
+/* Import old saves once the saved roster's identity mapping is available. */
+void Career_ImportTransferListSlots(void)
+{
+    uint16_t slots[CAREER_MAX_TRANSFER_LIST];
+    unsigned count = _numPlayersOnTransferMarket;
+    if (count > CAREER_MAX_TRANSFER_LIST)
+        count = CAREER_MAX_TRANSFER_LIST;
+    memcpy(slots, _playersOnTransferMarket, sizeof slots);
+    Career_ClearTransferList();
+    for (unsigned i = 0; i < count; ++i)
+        AddPlayerToTransferMarket(slots[i]);
+    Career_RefreshTransferList();
 }
 
 /* ================================================================
@@ -2180,6 +2227,7 @@ void PlayerOffersInit(void)
 __attribute__((used, externally_visible))
 void GenerateRandomTransferOffers(void)
 {
+    Career_RefreshTransferList();
     uint16_t startIdx = Rand2();
     startIdx = (uint16_t)((uint32_t)startIdx * _careerNumPlayers >> 8);
     uint16_t idx = startIdx;
@@ -2320,7 +2368,7 @@ static void ModernBuy_RebuildOrder(void)
     modernBuyOrder = NULL;
     modernBuyOrderCount = 0;
     if (!modernBuyRoster || modernBuyRoster->count < MODERN_MATCH_PLAYERS ||
-        !ModernCareer_SelectAI16(modernBuyRoster, selected)) return;
+        !ModernCareer_SelectAI16ForTactics(modernBuyRoster, _buyOtherPlayersTeamPtr->team.tactics, UINT16_MAX, selected)) return;
     order = malloc(modernBuyRoster->count * sizeof *order);
     if (!order) return;
     for (i = 0; i < MODERN_MATCH_PLAYERS; ++i) {
@@ -2424,6 +2472,15 @@ static ModernRoster *modernBuyLookup(void) {
 }
 
 
+#ifdef SWOS_ANDROID_BUILD
+static int portraitBuyList(void)
+{
+    const Menu *menu = (const Menu *)_currentMenu;
+    return menu->numEntries - (PlayerProfile_Menu(menu) ? PLAYER_PROFILE_HEADS : 0) == PORTRAIT_BUY_EXTRA_FIRST + PORTRAIT_BUY_ROWS - MODERN_BUY_ROWS &&
+           modernBuyTotal <= PORTRAIT_BUY_ROWS;
+}
+#endif
+
 /* BuyOtherPlayersFinish: set menu entry 0 title and entry 1 team name */
 __attribute__((used, externally_visible))
 void BuyOtherPlayersFinish(void)
@@ -2431,6 +2488,20 @@ void BuyOtherPlayersFinish(void)
     _menuEntries[0].fg = (uintptr_t)_buyOtherPlayersTitlePtr;
     uint8_t *teamName = _buyOtherPlayersTeamPtr->team.teamName;
     _menuEntries[1].fg = (uintptr_t)teamName;
+#ifdef SWOS_ANDROID_BUILD
+    if (portraitBuyList()) {
+        for (unsigned i = MODERN_BUY_ROWS; i < PORTRAIT_BUY_ROWS; ++i) {
+            const unsigned ordinal = PORTRAIT_BUY_EXTRA_FIRST + i - MODERN_BUY_ROWS;
+            MenuEntry *row = &_menuEntries[ordinal];
+            *row = _menuEntries[18];
+            row->ordinal = ordinal;
+            row->isInvisible = i >= modernBuyTotal;
+            row->upEntry = i == MODERN_BUY_ROWS ? 18 : ordinal - 1;
+            row->downEntry = i + 1 < modernBuyTotal ? ordinal + 1 : 2;
+        }
+        _menuEntries[18].downEntry = modernBuyTotal > MODERN_BUY_ROWS ? PORTRAIT_BUY_EXTRA_FIRST : 2;
+    }
+#endif
 }
 
 /* BuyOtherPlayersInit: get team pointer from offerOrdinals.teamOffering, store it, then finish */
@@ -2438,6 +2509,7 @@ __attribute__((used, externally_visible))
 void BuyOtherPlayersInit(void)
 {
     _buyOtherPlayersTeamPtr = GetTeamPointer(_offerOrdinals.teamOffering);
+    if (!ModernRuntime_Enabled()) Career_SelectOpponent(_buyOtherPlayersTeamPtr);
     modernBuyPage=0;
     ModernBuy_ClearOffer();
     modernBuyRoster=modernBuyLookup();
@@ -2543,6 +2615,7 @@ extern void ShowChairmanMessage(void);
  * ================================================================ */
 static void checkNumPlayersOnTransferMarket(void)
 {
+    Career_RefreshTransferList();
     if (_numPlayersOnTransferMarket >= _careerParams.transfer_list_capacity) {
         _menuEntries[4].isInvisible = 1;
     } else {
@@ -2671,6 +2744,7 @@ void BuyPlayerMenu(void)
 __attribute__((used, externally_visible))
 void GiveFreeTransfer(void)
 {
+    Career_RefreshTransferList();
     uint16_t idx = _playerSelected;
     if (idx >= _numPlayersOnTransferMarket)
         return;
@@ -2704,7 +2778,10 @@ void GiveFreeTransfer(void)
 __attribute__((used, externally_visible))
 void TakeOffMarketMenu(void)
 {
+    Career_RefreshTransferList();
     uint16_t idx = _playerSelected;
+    if (idx >= _numPlayersOnTransferMarket)
+        return;
     uint16_t playerOrd = _playersOnTransferMarket[idx];
     RemovePlayerFromTransferMarket(playerOrd);
     _playerSelected = 0xFFFF;
@@ -3026,6 +3103,7 @@ extern uint8_t *GetPlayer(uint16_t teamNumber, uint16_t playerOrdinal);
 __attribute__((used, externally_visible))
 void TransferMarketAfterDrawCommon(void *entryPtr)
 {
+    Career_RefreshTransferList();
     MenuEntry *entry = (MenuEntry *)entryPtr;
     /* Base entry is menuEntries[9] (rows 6-10: entries 26-30) */
     uint16_t d6 = tmRowOfEntry(entry);
@@ -3237,6 +3315,36 @@ extern int16_t _filterMenuRedrawList[];
 extern uintptr_t _playerMarketVisibleItems[];
 static void showSquadWithTransferMarketMask(void);
 
+static unsigned marketPageSize(void)
+{
+#ifdef SWOS_ANDROID_BUILD
+    const Menu *menu = (const Menu *)_currentMenu;
+    if (menu->onInit == ShowPlayerMarketInit &&
+        menu->numEntries == PORTRAIT_MARKET_EXTRA_FIRST + PORTRAIT_MARKET_ROWS - CLASSIC_SEARCH_ROWS)
+        return PORTRAIT_MARKET_ROWS;
+#endif
+    return 10;
+}
+
+static uintptr_t *marketVisibleItems(void)
+{
+#ifdef SWOS_ANDROID_BUILD
+    static uintptr_t portraitItems[PORTRAIT_MARKET_ROWS];
+    if (marketPageSize() == PORTRAIT_MARKET_ROWS)
+        return portraitItems;
+#endif
+    return _playerMarketVisibleItems;
+}
+
+static unsigned marketRowIndex(const MenuEntry *entry)
+{
+#ifdef SWOS_ANDROID_BUILD
+    if (entry->ordinal >= PORTRAIT_MARKET_EXTRA_FIRST)
+        return CLASSIC_SEARCH_ROWS + entry->ordinal - PORTRAIT_MARKET_EXTRA_FIRST;
+#endif
+    return entry->ordinal - 10u;
+}
+
 /* Helper: update filter entry states and redraw filter entries (was loc_14506E) */
 static void playerMarketUpdateFiltersAndRedraw(void)
 {
@@ -3291,7 +3399,7 @@ void PlayerMarketScrollOnSelect(MenuEntry *entry)
     uint16_t d0 = 0;
     uint16_t total = _playerMarketTotalMatchCount;
     if (total != 0) {
-        d0 = _playerMarketListScrollOffset + 10;
+        d0 = _playerMarketListScrollOffset + marketPageSize();
         if (d0 >= total)
             d0 = 0;
     }
@@ -3316,20 +3424,20 @@ __attribute__((used, externally_visible))
 void PlayerMarketItemOnSelect(MenuEntry *entry)
 {
     /* Compute relative index from entry ordinal vs base entry 10 */
-    uint16_t relIdx = entry->ordinal - _menuEntries[10].ordinal;
+    uint16_t relIdx = marketRowIndex(entry);
 
     if (relIdx >= _playerMarketVisibleItemCount)
         return;
 
     if (modernMarketOpen) {
-        const ModernMarketListing *item = (const ModernMarketListing *)_playerMarketVisibleItems[relIdx];
+        const ModernMarketListing *item = (const ModernMarketListing *)marketVisibleItems()[relIdx];
         char id[MODERN_ID_LEN];
         memcpy(id, item->club->players[item->slot].id, sizeof id);
         modernListedOffer = 1;
         ModernSearch_Offer(item->team, id);
         modernListedOffer = 0;
     } else {
-        const uint8_t *item = (const uint8_t *)_playerMarketVisibleItems[relIdx];
+        const uint8_t *item = (const uint8_t *)marketVisibleItems()[relIdx];
         uint16_t team = PACK_BE_U16(item[0], item[1]);
         uint16_t slot = item[2];
         uint8_t *player;
@@ -3361,7 +3469,7 @@ void PlayerMarketItemBeforeDraw(MenuEntry *entry)
     entry->isDisabled = 0;
 
     /* Compute relative index from entry ordinal vs base entry 10 */
-    uint16_t relIdx = entry->ordinal - _menuEntries[10].ordinal;
+    uint16_t relIdx = marketRowIndex(entry);
     uint8_t *player = 0;
     uint8_t *extra = 0;
     static TeamFileEx projected;
@@ -3374,7 +3482,7 @@ void PlayerMarketItemBeforeDraw(MenuEntry *entry)
         entry->isDisabled = 1;
         player = 0;
     } else if (modernMarketOpen) {
-        const ModernMarketListing *item = (const ModernMarketListing *)_playerMarketVisibleItems[relIdx];
+        const ModernMarketListing *item = (const ModernMarketListing *)marketVisibleItems()[relIdx];
         projected.team = item->club->header;
         listedPlayer = &item->club->players[item->slot];
         projected.players[0] = listedPlayer->swos;
@@ -3384,7 +3492,7 @@ void PlayerMarketItemBeforeDraw(MenuEntry *entry)
         age = listedPlayer->age;
         TransferRow_Identity(item->team, (uint16_t)item->slot, (int16_t)relIdx);
     } else {
-        uint8_t *item = (uint8_t *)_playerMarketVisibleItems[relIdx];
+        uint8_t *item = (uint8_t *)marketVisibleItems()[relIdx];
         TransferRow_Identity(PACK_BE_U16(item[0], item[1]), item[2], (int16_t)relIdx);   /* (a market's player) */
 
         if (_showDomesticPlayerMarket) {
@@ -3439,9 +3547,24 @@ void PlayerMarketItemBeforeDraw(MenuEntry *entry)
         row[10].dwWidth = 25;
         row[11].x = 283;
         row[11].dwWidth = 45;
-        unsigned clubWidth = extra ? transfer_text_width((const char *)row[4].fg) : 0;
-        transfer_player_name(row, (const PlayerFile *)(player + PF_OFF), age,
-                             row[4].x - clubWidth);
+        unsigned nameEnd;
+#ifdef SWOS_NATIVE_PORTRAIT
+        if (g_portraitMenuTarget && entry->dwHeight >= 18) {
+            const int detailY = yCoord + entry->dwHeight / 2;
+            for (int i = 1; i <= 3; ++i)
+                row[i].y = yCoord + 1;
+            row[4].x = row[3].x;
+            row[4].stringFlags = (row[4].stringFlags & 0x3FFFu) | 0x8000u;
+            for (int i = 4; i <= 11; ++i)
+                row[i].y = detailY;
+            nameEnd = entry->x + entry->dwWidth - 4;
+        } else
+#endif
+        {
+            const unsigned clubWidth = extra ? transfer_text_width((const char *)row[4].fg) : 0;
+            nameEnd = row[4].x - clubWidth;
+        }
+        transfer_player_name(row, (const PlayerFile *)(player + PF_OFF), age, nameEnd);
     }
     if (listedPlayer) {
         _fundsBuffer[0] = 0x9C;
@@ -3460,7 +3583,7 @@ void PlayerMarketUpdateMoreListLabel(void)
 {
     uint16_t total = _playerMarketTotalMatchCount;
     MenuEntry *entry = &_menuEntries[7]; /* 0x188/56 = 7 */
-    uint16_t offset = _playerMarketListScrollOffset + 10;
+    uint16_t offset = _playerMarketListScrollOffset + marketPageSize();
     if (offset < total)
         entry->fg = (uintptr_t)_aMore;
     else
@@ -3479,25 +3602,53 @@ void PlayerMarketResetListState(void)
     DrawMenu();
 }
 
+static size_t buyRowIndex(const MenuEntry *entry)
+{
+#ifdef SWOS_ANDROID_BUILD
+    if (portraitBuyList() && entry->ordinal >= PORTRAIT_BUY_EXTRA_FIRST)
+        return MODERN_BUY_ROWS + entry->ordinal - PORTRAIT_BUY_EXTRA_FIRST;
+#endif
+    return entry->ordinal - 3u;
+}
+
+static int buyRowContinuation(size_t row)
+{
+#ifdef SWOS_ANDROID_BUILD
+    if (portraitBuyList())
+        return 0;
+#endif
+    return ModernBuy_IsContinuation(modernBuyTotal, row);
+}
+
+static int buyRowPlayer(size_t row, size_t *index)
+{
+#ifdef SWOS_ANDROID_BUILD
+    if (portraitBuyList()) {
+        *index = row;
+        return row < modernBuyTotal;
+    }
+#endif
+    return ModernBuy_PlayerIndex(modernBuyTotal, modernBuyPage, row, index);
+}
+
 /* BuyOtherPlayersCommon (Chunk 163)
  * a5 = current menu entry (register bridge) */
 __attribute__((used, externally_visible))
 void BuyOtherPlayersCommon(void *entryPtr)
 {
     MenuEntry *a5 = (MenuEntry *)entryPtr;
-    MenuEntry *entry3 = &_menuEntries[3];
-    size_t row=(size_t)(a5->ordinal-entry3->ordinal);
+    size_t row = buyRowIndex(a5);
     size_t realIndex;
     uint16_t outSlot,outPlayerIndex;
 
-    if(ModernBuy_IsContinuation(modernBuyTotal,row)) {
+    if(buyRowContinuation(row)) {
         modernBuyPage=(modernBuyPage+1u)%ModernBuy_PageCount(modernBuyTotal);
         BuyOtherPlayersFinish();
         SetCurrentEntry(3);
         DrawMenu();
         return;
     }
-    if(!ModernBuy_PlayerIndex(modernBuyTotal,modernBuyPage,row,&realIndex))return;
+    if(!buyRowPlayer(row, &realIndex))return;
     if (ModernRuntime_Enabled() && modernBuyRoster)
         realIndex = ModernBuy_RosterIndex(realIndex);
     /* Keep the original SWOS offer negotiation, including rejection,
@@ -3548,14 +3699,13 @@ void ModernSearch_Offer(uint16_t team_number, const char *player_id)
 void BuyOtherPlayersAfterDrawCommon(void *entryPtr)
 {
     MenuEntry *a5=(MenuEntry *)entryPtr;
-    MenuEntry *entry3=&_menuEntries[3];
-    size_t row=(size_t)(a5->ordinal-entry3->ordinal);
+    size_t row = buyRowIndex(a5);
     size_t realIndex, displayIndex;
     uint16_t outSlot,outPlayerIndex;
     uint8_t *player;
     uint16_t yCoord=a5->y;
 
-    if(ModernBuy_IsContinuation(modernBuyTotal,row)) {
+    if(buyRowContinuation(row)) {
         /* Draw one regular SWOS text item, keeping the menu row and its
          * existing mouse/keyboard navigation. No new screen or popup. */
         size_t i;
@@ -3569,7 +3719,7 @@ void BuyOtherPlayersAfterDrawCommon(void *entryPtr)
         DrawMultipleItems(12,&_menuEntries[19]);
         return;
     }
-    if(!ModernBuy_PlayerIndex(modernBuyTotal,modernBuyPage,row,&realIndex)) {
+    if(!buyRowPlayer(row, &realIndex)) {
         BuildTransferPlayerMenuEntry(&_menuEntries[19],NULL,yCoord,0,0,0);
         DrawMultipleItems(12,&_menuEntries[19]);
         return;
@@ -3597,7 +3747,12 @@ void BuyOtherPlayersAfterDrawCommon(void *entryPtr)
         ? modernBuyRoster->players[realIndex].age
         : classic_transfer_age(_offerOrdinals.teamOffering, outPlayerIndex, record);
     transfer_player_name(entries, record, age, entries[5].x);
+    if (modernBuyRoster)
+        PlayerProfile_RosterRow(modernBuyRoster, realIndex, &entries[2], a5);
+    else
+        PlayerProfile_Row(_buyOtherPlayersTeamPtr, outPlayerIndex, &entries[2], a5);
     DrawMultipleItems(12, entries);
+    PlayerProfile_Row(NULL, 0, NULL, NULL);
 }
 
 /* =============================================================== */
@@ -3612,6 +3767,7 @@ extern int16_t ShowSquad(TeamFile *teamPtr, uint8_t *title, uint32_t maskLo,
 /* Helper: build bitmask of players on transfer market, then show squad */
 static void showSquadWithTransferMarketMask(void)
 {
+    Career_RefreshTransferList();
     uint32_t mask = 0;
     uint16_t n = _numPlayersOnTransferMarket;
     if (n) {
@@ -4023,9 +4179,7 @@ void PlayerOffersOnSelect12(void)
     SetExitMenuFlag();
 }
 
-/* PlayerOffersAdjustOfferAmount (Chunk 165) - input handler for offer amount */
-__attribute__((used, externally_visible))
-void PlayerOffersAdjustOfferAmount(void)
+static void adjust_offer_amount(int increase)
 {
     uint16_t amount = _offerOrdinals.offerAmount;
     int32_t bal = _newBalance;
@@ -4035,8 +4189,7 @@ void PlayerOffersAdjustOfferAmount(void)
     uint16_t maxAmount = ModernRuntime_Enabled() && funds > 50000u ?
         50000u : (uint16_t)funds;
 
-    /* Determine direction from controlMask */
-    if (_controlMask == 0x81 || _controlMask == 0x101) {
+    if (increase) {
         /* Right/increase */
         uint16_t step = 5;
         if (amount >= 100) step = 10;
@@ -4051,7 +4204,7 @@ void PlayerOffersAdjustOfferAmount(void)
             amount = 50000;
         if (amount > maxAmount)
             amount = maxAmount;
-    } else if (_controlMask == 0x41 || _controlMask == 0x201) {
+    } else {
         /* Left/decrease */
         uint16_t step = 5;
         if (amount > 100) step = 10;
@@ -4074,8 +4227,6 @@ void PlayerOffersAdjustOfferAmount(void)
             amount -= step;
         else
             amount = 0;
-    } else {
-        return;
     }
 
 done:
@@ -4083,6 +4234,63 @@ done:
     PlayerOffersUpdateOfferAmountText();
     CallDrawMenuItem(&_menuEntries[9]);
 }
+
+/* Original fire-and-direction input handler for the price field. */
+__attribute__((used, externally_visible))
+void PlayerOffersAdjustOfferAmount(void)
+{
+    if (_controlMask == 0x81 || _controlMask == 0x101)
+        adjust_offer_amount(1);
+    else if (_controlMask == 0x41 || _controlMask == 0x201)
+        adjust_offer_amount(0);
+}
+
+#ifdef SWOS_NATIVE_PORTRAIT
+static void decrease_offer(MenuEntry *entry)
+{
+    (void)entry;
+    adjust_offer_amount(0);
+}
+
+static void increase_offer(MenuEntry *entry)
+{
+    (void)entry;
+    adjust_offer_amount(1);
+}
+
+void PlayerOffersAddTouchButtons(MenuEntry *entries, uint16_t count)
+{
+    extern uint8_t _aMinus[], _aPlus[];
+    enum { PRICE_ENTRY = 9, SWAP_ENTRY = 10, BUTTON_WIDTH = 26, BUTTON_GAP = 6 };
+    const MenuEntry *price = &entries[PRICE_ENTRY];
+    MenuEntry minus = {
+        .ordinal = count,
+        .leftEntry = price->leftEntry, .rightEntry = PRICE_ENTRY,
+        .upEntry = price->upEntry, .downEntry = price->downEntry,
+        .directionLeft = -1, .directionRight = -1, .directionUp = -1, .directionDown = -1,
+        .skipLeftEntry = -1, .skipRightEntry = -1, .skipUpEntry = -1, .skipDownEntry = -1,
+        .x = price->x - BUTTON_WIDTH - BUTTON_GAP, .y = price->y - 2,
+        .dwWidth = BUTTON_WIDTH, .dwHeight = price->dwHeight + 4,
+        .background = ENTRY_FRAME_AND_BACK_COLOR, .bgColor = 0xE,
+        .content = ENTRY_STRING, .fg = (uintptr_t)_aMinus,
+        .onSelect = decrease_offer, .controlMask = 0x20
+    };
+    MenuEntry plus = minus;
+    plus.ordinal++;
+    plus.x = price->x + price->dwWidth + BUTTON_GAP;
+    plus.leftEntry = PRICE_ENTRY;
+    plus.rightEntry = price->rightEntry;
+    plus.fg = (uintptr_t)_aPlus;
+    plus.onSelect = increase_offer;
+    /* The existing swap-player button shares this row. Keep it clear of +. */
+    MenuEntry *swap = &entries[SWAP_ENTRY];
+    const uint16_t swapMinX = plus.x + plus.dwWidth + BUTTON_GAP;
+    if (swap->x < swapMinX)
+        swap->x = swapMinX;
+    entries[count] = minus;
+    entries[count + 1] = plus;
+}
+#endif
 
 /* =============================================================== */
 /* Chunk 166: TransferPlayerInit + ThirdPartyOfferMenuInit          */
@@ -4792,8 +5000,11 @@ void Career_TransferPlayerAndAddReplacedToMarketPool(uint16_t sourceTeam, uint16
         if (!ModernRuntime_Enabled()) {
             extern unsigned SWOS_GeneratedIdentityMove(unsigned, unsigned, unsigned, unsigned);
             extern unsigned SWOS_ManualIdentityCopy(unsigned, unsigned, unsigned, unsigned);
-            if (!SWOS_GeneratedIdentityMove(_selTeamNumber, playerOrd, d6, bestOrdinal))
-                SWOS_ManualIdentityCopy(_selTeamNumber, playerOrd, d6, bestOrdinal);
+            unsigned movedId = SWOS_GeneratedIdentityMove(_selTeamNumber, playerOrd, d6, bestOrdinal);
+            if (!movedId)
+                movedId = SWOS_ManualIdentityCopy(_selTeamNumber, playerOrd, d6, bestOrdinal);
+            if (movedId)
+                PlayerHistory_ClassicMove(movedId, _selTeamNumber, d6, (const PlayerFile *)srcData, 1);
         }
 #endif
         /* Restore shirt numbers */
@@ -4823,7 +5034,7 @@ void Career_TransferPlayerAndAddReplacedToMarketPool(uint16_t sourceTeam, uint16
     }
 }
 
-/* Legacy offers and listings refer to physical player slots. Rebind them
+/* Legacy offers refer to physical player slots. Rebind them
  * after the expanded squad is projected again. */
 static void remap_modern_roster_slots(const char previous[32][MODERN_ID_LEN])
 {
@@ -4846,15 +5057,7 @@ static void remap_modern_roster_slots(const char previous[32][MODERN_ID_LEN])
     for (size_t old = 0; old < 32; ++old)
         if (slots[old] >= 0) _playerFormModifiers[slots[old]] = previous_form[old];
 
-    uint16_t kept = 0;
-    for (uint16_t i = 0; i < _numPlayersOnTransferMarket; ++i) {
-        uint16_t old = _playersOnTransferMarket[i];
-        if (old < 32 && slots[old] >= 0)
-            _playersOnTransferMarket[kept++] = (uint16_t)slots[old];
-    }
-    memset(_playersOnTransferMarket + kept, 0,
-           (CAREER_MAX_TRANSFER_LIST - kept) * sizeof _playersOnTransferMarket[0]);
-    _numPlayersOnTransferMarket = kept;
+    Career_RefreshTransferList();
     for (uint16_t i = _numOffers; i > 0; --i) {
         TransferOfferEntry *offer = &((TransferOfferEntry *)_transferOfferTable)[i - 1];
         uint8_t primary = (uint8_t)offer->primaryPlayerOrdinal;
@@ -4902,7 +5105,7 @@ static void release_modern_match_loans(ModernWorld *world, ModernRoster *roster,
             return;
         const PlayerFile *player = (const PlayerFile *)((const uint8_t *)&_careerTeam +
             PF_OFF + slot * sizeof(PlayerFile));
-        if (!Career_PlayerUnavailable(player, availability))
+        if (!Career_PlayerUnavailableForTeam(_selTeamNumber, player, availability))
             ++available[!!(player->positionAndFace & PF_POSITION_MASK)];
     }
 
@@ -4917,7 +5120,7 @@ static void release_modern_match_loans(ModernWorld *world, ModernRoster *roster,
         if (!(player->positionAndFace & PF_LOAN) || strncmp(previous[slot], "53574c4e-", 9))
             continue;
         unsigned role = !!(player->positionAndFace & PF_POSITION_MASK);
-        int fit = !Career_PlayerUnavailable(player, availability);
+        int fit = !Career_PlayerUnavailableForTeam(_selTeamNumber, player, availability);
         if (available[role] < required[role] + (unsigned)fit)
             continue;
         available[role] -= (unsigned)fit;
@@ -5013,7 +5216,8 @@ void Career_AcceptOffer_SellPlayer(void)
                                                   _careerTeam.team.teamOrdinal);
         uint16_t buyer = _offerOrdinals.teamOffering;
         ModernRoster *to = ModernRuntime_Roster(world, buyer >> 8, buyer & 255);
-        if (!from || !to || from == to) return;
+        if (!from || !to || from == to ||
+            !ModernRuntime_Flush(world, GetTeamPointer(buyer))) return;
 
         char previous[32][MODERN_ID_LEN] = {{0}};
         uint8_t order[32];
@@ -5087,6 +5291,7 @@ void Career_AcceptOffer_SellPlayer(void)
 
     /* Flag both teams as changed */
     TeamFileEx *tp = GetTeamPointer(_offerOrdinals.teamOffering);
+    Career_SelectOpponent(tp);
     tp->team.playerValuesDirty = TEAM_VALUES_DIRTY;
     _careerTeam.team.playerValuesDirty = TEAM_VALUES_DIRTY;
 
@@ -5267,6 +5472,9 @@ void Career_RemovePlayerAndAddAsTrialist(uint16_t sourceTeam, uint16_t playerOrd
     uint8_t *dstBase = GetPlayer(_selTeamNumber, freeSlot);
     TrainingMatch_SaveSelectedPlayerId(freeSlot);
 
+#ifdef SWOS_SDL_BUILD
+    const PlayerFile beforeTransfer = *srcPf;
+#endif
     /* Mark source player as trialist */
     srcPf->positionAndFace |= PF_TRIALIST;  /* bset #2 */
     srcPf->goalStats[0] = 0;
@@ -5287,8 +5495,11 @@ void Career_RemovePlayerAndAddAsTrialist(uint16_t sourceTeam, uint16_t playerOrd
     if (!ModernRuntime_Enabled()) {
         extern unsigned SWOS_GeneratedIdentityMove(unsigned, unsigned, unsigned, unsigned);
         extern unsigned SWOS_ManualIdentityCopy(unsigned, unsigned, unsigned, unsigned);
-        if (!SWOS_GeneratedIdentityMove(sourceTeam, playerOrd, _selTeamNumber, freeSlot))
-            SWOS_ManualIdentityCopy(sourceTeam, playerOrd, _selTeamNumber, freeSlot);
+        unsigned movedId = SWOS_GeneratedIdentityMove(sourceTeam, playerOrd, _selTeamNumber, freeSlot);
+        if (!movedId)
+            movedId = SWOS_ManualIdentityCopy(sourceTeam, playerOrd, _selTeamNumber, freeSlot);
+        if (movedId)
+            PlayerHistory_ClassicMove(movedId, sourceTeam, _selTeamNumber, &beforeTransfer, 1);
     }
 #endif
     /* Determine insertion position in currentMatchPlayers. The original asm read
@@ -5686,7 +5897,8 @@ void Career_GenerateTrialistForTeamPlayer(uint16_t playerIndex)
  * in: a3 = player pointer (to TeamFileEx base, player at +0x4C)
  *     d5 = source team number
  * ================================================================ */
-static void careerInitTrialistAttributes(PlayerFile *pf, uint16_t sourceTeam)
+static void careerInitTrialistAttributes(PlayerFile *pf, uint16_t sourceTeam,
+                                         const PlayerFile *clubPlayers)
 {
     /* Save current player data to tempTeamBuffer */
     uint8_t *src = (uint8_t *)pf;
@@ -5702,11 +5914,18 @@ static void careerInitTrialistAttributes(PlayerFile *pf, uint16_t sourceTeam)
     int16_t iter = (int16_t)numPl - 1;
     uint16_t totalPrice = 0;
     uint16_t count = 0;
+    uint16_t squadPrice = 0;
+    uint16_t squadCount = 0;
     uint16_t posGroup = ((uint16_t)pf->positionAndFace & PF_POSITION_MASK) >> 5;
 
     while (iter >= 0) {
-        uint8_t *p = GetPlayerAtIndex(sourceTeam, (uint16_t)iter);
-        PlayerFile *ppf = (PlayerFile *)(p + PF_OFF);
+        const PlayerFile *ppf = clubPlayers ? &clubPlayers[iter] :
+            (const PlayerFile *)(GetPlayerAtIndex(sourceTeam, (uint16_t)iter) + PF_OFF);
+        iter--;
+        if (clubPlayers && (!ppf->playerName[0] || (uint8_t)ppf->playerName[0] == 255))
+            continue;
+        squadPrice += (uint8_t)ppf->price;
+        ++squadCount;
 
         if (sourceTeam == _selTeamNumber) {
             /* Same team: count all players */
@@ -5720,12 +5939,12 @@ static void careerInitTrialistAttributes(PlayerFile *pf, uint16_t sourceTeam)
                 count++;
             }
         }
-        iter--;
     }
 
     /* Calculate skill level: avg/3, clamped to 0-15 */
     int32_t avgPrice = (int32_t)(int16_t)totalPrice;  /* ext.l d2 */
-    uint16_t skillLevel = (uint16_t)(avgPrice / count);
+    uint16_t skillLevel = count ? (uint16_t)(avgPrice / count) :
+        squadCount ? squadPrice / squadCount : 0;
     skillLevel = skillLevel / 3;
     if (skillLevel > 15)
         skillLevel = 15;
@@ -5839,13 +6058,11 @@ static void careerInitTrialistAttributes(PlayerFile *pf, uint16_t sourceTeam)
  * in: d0 = source team, d1 = player ordinal
  * ================================================================ */
 __attribute__((used, externally_visible))
-void Career_ConvertPlayerToTrialistFromName(uint16_t sourceTeam, uint16_t playerOrd)
+void Career_GenerateTrialistRecord(uint16_t sourceTeam, uint16_t playerOrd, PlayerFile *pf,
+                                   const PlayerFile *clubPlayers)
 {
     uint16_t d5 = sourceTeam;
     uint16_t d6 = playerOrd;
-
-    uint8_t *base = GetPlayer(sourceTeam, playerOrd);
-    PlayerFile *pf = (PlayerFile *)(base + PF_OFF);
 
     /* High byte of the team number = the country to draw from; the full word = the team to avoid */
     uint8_t country = (uint8_t)(sourceTeam >> 8);
@@ -5873,7 +6090,7 @@ void Career_ConvertPlayerToTrialistFromName(uint16_t sourceTeam, uint16_t player
     pf->cardsInjuries = 0;
 
     /* Init skill attributes */
-    careerInitTrialistAttributes(pf, d5);
+    careerInitTrialistAttributes(pf, d5, clubPlayers);
 #ifdef SWOS_SDL_BUILD
     if (!ModernRuntime_Enabled() && d5 == _selTeamNumber)
         Career_GenerateSquadRelativeTrialistSkills(pf);
@@ -5881,8 +6098,14 @@ void Career_ConvertPlayerToTrialistFromName(uint16_t sourceTeam, uint16_t player
     /* (his name, nationality and skills made: a career mod may change him -- before another
      * club's copy goes into the career pool, so the pool has the changed one) */
     ModHooks_PlayerCreated(d5, (uint8_t)d6, d5 == _selTeamNumber ? MODPLAYER_TRIALIST : MODPLAYER_REPLACEMENT, pf);
+}
 
-    if (d5 == _selTeamNumber) {
+void Career_ConvertPlayerToTrialistFromName(uint16_t sourceTeam, uint16_t playerOrd)
+{
+    uint8_t *base = GetPlayer(sourceTeam, playerOrd);
+    PlayerFile *pf = (PlayerFile *)(base + PF_OFF);
+    Career_GenerateTrialistRecord(sourceTeam, playerOrd, pf, NULL);
+    if (sourceTeam == _selTeamNumber) {
         /* Same team: set as goalkeeper sub and clear trialist/other flags */
         pf->form = (int8_t)PLAYER_FORM_TRIALIST;
         pf->positionAndFace &= ~PF_LOAN;  /* bclr #1 */
@@ -5890,7 +6113,7 @@ void Career_ConvertPlayerToTrialistFromName(uint16_t sourceTeam, uint16_t player
         pf->positionAndFace &= ~PF_INFORM;  /* bclr #0 */
     } else {
         /* Different team: add to career pool */
-        AddCareerPoolPlayer(d5, d6, (PlayerFile *)base);
+        AddCareerPoolPlayer(sourceTeam, playerOrd, (PlayerFile *)base);
         _transferPoolSlotsUsed++;
     }
 }
@@ -6135,63 +6358,49 @@ void TrainingMatch_AdjustSelectedTeamRosterForTrialists(uint16_t excludeFlags, u
  * PutPlayerOnMarketMenu  (SWOS2.s line 67670)
  *
  * Transfer market sub-menu: shows squad and lets user toggle players
- * on/off the transfer market (max 5). Loops until user cancels or
- * 5 players are on market. Then updates transfer market UI state.
+ * on/off the transfer market. Refreshes the parent menu after the user exits.
  * ================================================================ */
 extern uint32_t _viewSquadFlags;
-extern volatile int16_t _viewSquadSelectedTeam;
 extern uint8_t _aPutPlayerOnTra[];  /* "PUT PLAYER ON TRANSFER MARKET" */
+
+int Career_ToggleTransferListing(uint16_t slot)
+{
+    if (FindPlayerOnTransferMarket(slot) == 0)
+        RemovePlayerFromTransferMarket(slot);
+    else
+        AddPlayerToTransferMarket(slot);
+    return FindPlayerOnTransferMarket(slot) == 0;
+}
 
 __attribute__((used, externally_visible))
 void PutPlayerOnMarketMenu(void)
 {
-    uint16_t preselect = 0xFFFF;
-
-    for (;;) {
-        /* Build eligible player bitfield (bit 1 of positionAndFace set).
-         * ASM uses the FILE INDEX (d1 from GetPlayerAtIndex) for the bitfield,
-         * not the loop counter. _cGetPlayerAtIndexFileIdx holds this value. */
-        uint32_t eligible = 0;
-        for (int16_t i = (int16_t)(_careerNumPlayers - 1); i >= 0; i--) {
-            uint8_t *player = GetPlayerAtIndex(_selTeamNumber, (uint16_t)i);
-            PlayerFile *pf = (PlayerFile *)(player + 76);
-            if (pf->positionAndFace & PF_LOAN)
-                eligible |= (1u << (uint16_t)_cGetPlayerAtIndexFileIdx);
-        }
-
-        /* Get team pointer */
-        TeamFileEx *teamPtr = GetTeamPointer(_selTeamNumber);
-
-        /* Build transfer market bitfield */
-        uint32_t marketMask = 0;
-        uint16_t numOnMarket = _numPlayersOnTransferMarket;
-        for (uint16_t i = 0; i < numOnMarket; i++) {
-            uint16_t pid = _playersOnTransferMarket[i];
-            marketMask |= (1u << pid);
-        }
-
-        /* Show squad selection (clears viewSquadFlags as per ShowSquad entry point) */
-        _viewSquadFlags = 0;
-        int16_t selected = ShowSquad((TeamFile *)teamPtr, _aPutPlayerOnTra, eligible, marketMask, 0, preselect);
-        preselect = (uint16_t)_viewSquadSelectedTeam;
-
-        /* If cancelled (ShowSquad returns d0 < 0), exit loop.
-         * ASM checks d0 (viewSquadSelectedPlayer) via bmi, not d3 (viewSquadSelectedTeam). */
-        if (selected < 0)
-            break;
-
-        /* Toggle player on/off transfer market */
-        uint16_t playerIdx = (uint16_t)selected;
-        if (FindPlayerOnTransferMarket(playerIdx) == 0) {
-            /* Already on market — remove */
-            RemovePlayerFromTransferMarket(playerIdx);
-        } else {
-            /* Not on market — add */
-            AddPlayerToTransferMarket(playerIdx);
-            if (_numPlayersOnTransferMarket >= _careerParams.transfer_list_capacity)
-                break;
-        }
+    Career_RefreshTransferList();
+    /* Build eligible player bitfield (bit 1 of positionAndFace set).
+     * ASM uses the FILE INDEX (d1 from GetPlayerAtIndex) for the bitfield,
+     * not the loop counter. _cGetPlayerAtIndexFileIdx holds this value. */
+    uint32_t eligible = 0;
+    for (int16_t i = (int16_t)(_careerNumPlayers - 1); i >= 0; i--) {
+        uint8_t *player = GetPlayerAtIndex(_selTeamNumber, (uint16_t)i);
+        PlayerFile *pf = (PlayerFile *)(player + 76);
+        if (pf->positionAndFace & PF_LOAN)
+            eligible |= (1u << (uint16_t)_cGetPlayerAtIndexFileIdx);
     }
+
+    /* Get team pointer */
+    TeamFileEx *teamPtr = GetTeamPointer(_selTeamNumber);
+
+    /* Build transfer market bitfield */
+    uint32_t marketMask = 0;
+    uint16_t numOnMarket = _numPlayersOnTransferMarket;
+    for (uint16_t i = 0; i < numOnMarket; i++) {
+        uint16_t pid = _playersOnTransferMarket[i];
+        marketMask |= (1u << pid);
+    }
+
+    /* Show squad selection (clears viewSquadFlags as per ShowSquad entry point) */
+    _viewSquadFlags = 0;
+    ShowSquad((TeamFile *)teamPtr, _aPutPlayerOnTra, eligible, marketMask, 0, 0xFFFF);
 
     /* Update transfer market UI state */
     CheckNumPlayersOnTransferMarket();
@@ -6382,7 +6591,22 @@ void PlayerMarketBuildVisiblePlayerList(void)
     _playerMarketTotalMatchCount = 0;
     _playerMarketVisibleItemCount = 0;
 
-    uintptr_t *visPtr = _playerMarketVisibleItems;
+    uintptr_t *visPtr = marketVisibleItems();
+    const unsigned pageSize = marketPageSize();
+#ifdef SWOS_ANDROID_BUILD
+    if (pageSize == PORTRAIT_MARKET_ROWS) {
+        for (unsigned i = CLASSIC_SEARCH_ROWS; i < pageSize; i++) {
+            const unsigned ordinal = PORTRAIT_MARKET_EXTRA_FIRST + i - CLASSIC_SEARCH_ROWS;
+            MenuEntry *row = &_menuEntries[ordinal];
+            *row = _menuEntries[19];
+            row->ordinal = ordinal;
+            row->upEntry = i == CLASSIC_SEARCH_ROWS ? 19 : ordinal - 1;
+            row->downEntry = i + 1 < pageSize ? ordinal + 1 : 8;
+            row->isInvisible = 0;
+        }
+        _menuEntries[19].downEntry = PORTRAIT_MARKET_EXTRA_FIRST;
+    }
+#endif
 
     if (_careerMarketValueSort != 0) {
         size_t capacity = modernMarketOpen ? modernMarketCount :
@@ -6437,7 +6661,7 @@ void PlayerMarketBuildVisiblePlayerList(void)
         qsort(sorted, n, sizeof(*sorted), marketCompareValues);
         _playerMarketTotalMatchCount = (uint16_t)n;
         const size_t offset = _playerMarketListScrollOffset;
-        for (size_t i = offset; i < n && i < offset + 10; ++i) {
+        for (size_t i = offset; i < n && i < offset + pageSize; ++i) {
             *visPtr++ = sorted[i].item;
             ++_playerMarketVisibleItemCount;
         }
@@ -6454,7 +6678,7 @@ void PlayerMarketBuildVisiblePlayerList(void)
                                                  positionList, skillBitIndex))
                 continue;
             unsigned match = _playerMarketTotalMatchCount++;
-            if (match >= offset && match < offset + 10) {
+            if (match >= offset && match < offset + pageSize) {
                 *visPtr++ = (uintptr_t)item;
                 _playerMarketVisibleItemCount++;
             }
@@ -6483,7 +6707,7 @@ void PlayerMarketBuildVisiblePlayerList(void)
                 _playerMarketTotalMatchCount++;
                 uint16_t scrollOff = _playerMarketListScrollOffset;
                 if (scrollOff < _playerMarketTotalMatchCount &&
-                    scrollOff + 10 >= _playerMarketTotalMatchCount) {
+                    scrollOff + pageSize >= _playerMarketTotalMatchCount) {
                     *visPtr++ = (uintptr_t)a1;
                     _playerMarketVisibleItemCount++;
                 }
@@ -6518,7 +6742,7 @@ void PlayerMarketBuildVisiblePlayerList(void)
                 _playerMarketTotalMatchCount++;
                 uint16_t scrollOff = _playerMarketListScrollOffset;
                 if (scrollOff < _playerMarketTotalMatchCount &&
-                    scrollOff + 10 >= _playerMarketTotalMatchCount) {
+                    scrollOff + pageSize >= _playerMarketTotalMatchCount) {
                     *visPtr++ = (uintptr_t)a1;
                     _playerMarketVisibleItemCount++;
                 }

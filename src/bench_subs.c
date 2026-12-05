@@ -1,3 +1,6 @@
+#ifdef SWOS_SDL_BUILD
+#include "player_profile.h"
+#endif
 /*
  * Amiga SWOS RE Project
  * SWOS Amiga C/68000 Reversed by Ben Baker (https://github.com/benbaker76)
@@ -306,6 +309,7 @@ static void aiReplaceInjuredPlayer(TeamGeneralInfo *team, TeamGame *tg,
         }
     }
     if (leaving < 0) return;
+    PlayerHistory_PlayedSlot(!isTopTeam, (uint8_t)tg->players[entering].playerIndex, 0);
     /* Keep the on-field slot and its tactical position; exchange identities
      * exactly as the normal substitution routine does. */
     oldBenchTeam = _benchTeam;
@@ -950,7 +954,7 @@ static int16_t isThisPlayerOkToSelect(void)
         d1 = _team2GoalkeeperReplaced;
     }
 
-    if (d0 == _maxSubsPerTeam)
+    if (d0 >= _maxSubsPerTeam)
         return -1;
     /* dead code block at 10D1DE-10D1FC skipped (unreachable after bra.s) */
 
@@ -1145,6 +1149,9 @@ substitutePlayer(void)
             a0->markedPlayer = (int16_t)(uint16_t)d7;
     }
 
+#ifdef SWOS_SDL_BUILD
+    PlayerHistory_PlayedSlot(a0 == &_bottomTeamInGame, (uint8_t)a0->players[d6].playerIndex, 0);
+#endif
     swapPlayerNameData(d6, d7);
 
     off6 = _ingameTeamPlayerOffsets[d6];
@@ -2850,7 +2857,7 @@ int16_t IsThisPlayerOkToSelect(void)
         numSubs = _team2NumSubs;
 
     /* Max substitutions reached? */
-    if (numSubs == _maxSubsPerTeam)
+    if (numSubs >= _maxSubsPerTeam)
         return -1;
 
     /* Compute player data pointer: (benchPlayerIndex + 10) * 61 */

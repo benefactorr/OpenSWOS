@@ -17,7 +17,13 @@ get_filename_component(REPO ${REPO} ABSOLUTE)
 option(SWOS_TEST_RULES "a tester build (the Makefile's SWOS_TEST_RULES)" ON)
 
 # The build stamp (include/swos_build.h: the commit, -dirty), as both makefiles write it.
-execute_process(COMMAND sh scripts/gen_build_info.sh WORKING_DIRECTORY ${REPO})
+if(ANDROID)
+    find_program(SWOS_BASH bash REQUIRED)
+    execute_process(COMMAND "${SWOS_BASH}" scripts/gen_build_info.sh "${CMAKE_CURRENT_BINARY_DIR}/swos_build.h"
+                    WORKING_DIRECTORY "${REPO}" COMMAND_ERROR_IS_FATAL ANY)
+else()
+    execute_process(COMMAND sh scripts/gen_build_info.sh WORKING_DIRECTORY ${REPO})
+endif()
 
 # The identity (include/project_identity.h): the app id, the name.
 file(READ ${REPO}/include/project_identity.h IDENTITY)
@@ -67,7 +73,20 @@ list(LENGTH SHADERCC_SOURCES SHADERCC_COUNT)
 if(SHADERCC_COUNT LESS 40)
     message(FATAL_ERROR "read ${SHADERCC_COUNT} shader-compiler sources out of the Makefile: has its SHADERCC list moved?")
 endif()
-set(ALL_SOURCES ${GAME_SOURCES} ${GGPO_SOURCES} ${ENET_SOURCES} ${SHADERCC_SOURCES} ${REPO}/src/netplay_netem_install.cpp)
+set(ALL_SOURCES ${GAME_SOURCES})
+if(NOT ANDROID OR EXISTS "${GGPO_DIR}/include/ggponet.h")
+    list(APPEND ALL_SOURCES ${GGPO_SOURCES} ${ENET_SOURCES} ${REPO}/src/netplay_netem_install.cpp)
+    set(NETPLAY_ENABLED ON)
+else()
+    message(STATUS "GGPO-X sources absent: Android rollback netplay is disabled")
+endif()
+if(NOT ANDROID OR (EXISTS "${REPO}/third_party/glslang/glslang/Include/glslang_c_interface.h"
+                   AND EXISTS "${REPO}/third_party/SPIRV-Cross/spirv_cross_c.h"))
+    list(APPEND ALL_SOURCES ${SHADERCC_SOURCES})
+    set(SHADERCC_ENABLED ON)
+else()
+    message(STATUS "External shader compiler sources absent: Android uses built-in shaders")
+endif()
 # A fork of OpenSWOS (docs/FORKING.md) puts what only it builds in fork.cmake beside the Makefile's
 # fork.mk: it may append to FORK_SOURCES and FORK_INCLUDES. OpenSWOS has none.
 set(FORK_SOURCES "")
@@ -78,6 +97,7 @@ list(APPEND ALL_SOURCES ${FORK_SOURCES})
 if(ANDROID)
     add_library(main SHARED ${ALL_SOURCES})
     set(GAME main)
+    target_include_directories(main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 else()
     add_executable(OpenSWOS MACOSX_BUNDLE ${ALL_SOURCES})
     set(GAME OpenSWOS)
@@ -92,9 +112,11 @@ target_include_directories(${GAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${GGPO_DIR}
 target_compile_definitions(${GAME} PRIVATE
     COMPETITION_DATA_C=1 TACTICS_DATA_C=1 FIXTURE_DATA_C=1 SIMULATION_DATA_C=1 PLAYER_DATA_C=1
     RENDER_DATA_C=1 PALETTE_DATA_C=1 STRINGS_DATA_C=1 GENERAL_DATA_C=1
-    SWOS_WORLDS=1 SWOS_ONLINE_CLIENT=0 SWOS_SAVE_FORMAT_JSON=1 SWOS_NETPLAY=1
+    SWOS_WORLDS=1 SWOS_ONLINE_CLIENT=0 SWOS_SAVE_FORMAT_JSON=1
     $<$<BOOL:${SWOS_TEST_RULES}>:SWOS_TEST_RULES=1>
-    $<$<COMPILE_LANGUAGE:C,OBJC>:SWOS_SHADERCC=1>)
+    $<$<BOOL:${SWOS_PORTRAIT_DEV}>:SWOS_PORTRAIT_DEV=1>
+    $<$<BOOL:${NETPLAY_ENABLED}>:SWOS_NETPLAY=1>
+    $<$<AND:$<BOOL:${SHADERCC_ENABLED}>,$<COMPILE_LANGUAGE:C,OBJC>>:SWOS_SHADERCC=1>)
 target_include_directories(${GAME} PRIVATE ${REPO}/third_party/glslang ${REPO}/third_party/SPIRV-Cross)
 set(C_FLAGS -O2 -g -std=gnu11 -fno-strict-aliasing -fno-builtin
     -include ${REPO}/include/swos_platform.h
@@ -117,7 +139,7 @@ set_source_files_properties(${SHADERCC_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-DNDEBUG;-DENABLE_OPT=0;-DENABLE_SPIRV;-DGLSLANG_OSINCLUDE_UNIX;-DSPIRV_CROSS_C_API_GLSL=1;-DSPIRV_CROSS_C_API_HLSL=1;-DSPIRV_CROSS_C_API_MSL=1;-DSPIRV_CROSS_C_API_REFLECT=1;-I${REPO}/src/shadercc")
 
 if(ANDROID)
-    target_link_libraries(${GAME} PRIVATE SDL2::SDL2 m log GLESv3)   # (GLESv3: the GPU presenter, docs/RENDERING.md)
+    target_link_libraries(${GAME} PRIVATE SDL2::SDL2 m log android GLESv3)   # (GLESv3: the GPU presenter, docs/RENDERING.md)
 else()
     target_link_libraries(${GAME} PRIVATE SDL2::SDL2main SDL2::SDL2-static
                           "-framework Metal" "-framework QuartzCore" "-framework Foundation")

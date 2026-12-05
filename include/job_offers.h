@@ -50,6 +50,13 @@ void JobOffersExit(void);
 void Career_MaybeGenerateJobOffer(void);
 
 #ifdef SWOS_SDL_BUILD
-/* One-based season of the most recent 1996/97 national hiring round. */
+enum { NATIONAL_OFFER_ROLLS = 20, NATIONAL_OFFER_TEAMS = 6 * 256, NATIONAL_OFFER_MIN_SEASONS = 3 };
+void Career_MaybeGenerateNationalOffer(void);
+void Career_ResetNationalOffers(void);
+unsigned Career_ClubOfferCount(void);
+unsigned Career_NationalOfferChance(unsigned reputation);
+/* The historical save field now identifies the season of the roll cursor. */
 extern uint16_t _classicNationalHiringRoundSeason;
+extern uint16_t _nationalOfferRolls, _nationalOfferLastSeason[NATIONAL_OFFER_TEAMS];
+extern uint32_t _nationalOfferRandom;
 #endif

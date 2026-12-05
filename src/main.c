@@ -1,3 +1,4 @@
+#include "portrait_menu.h"
 #include "season_switch.h"
 /*
  * main.c -- process entry point for BOTH targets of the united SWOS port.
@@ -23,6 +24,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>          /* SIGHUP — see main() (Cygwin-under-gdb startup) */
+#ifdef SWOS_ANDROID_BUILD
+#include <sys/system_properties.h>
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -159,6 +163,10 @@ static void print_usage(const char *argv0)
         "                            XP fix). Slower toggle.\n"
         "  --scale=<1|2|3|4>         Windowed scale at startup. Default: 3.\n"
         "                            Adjust at runtime with + and - keys.\n"
+#ifdef _WIN32
+        "  --portrait-editor[=layout.json]   Edit the native portrait Main menu.\n"
+        "  --portrait-capture=path.png       Export the editor's logical canvas.\n"
+#endif
         "  --renderer=<accel|sdl|software>\n"
         "                            Choose the renderer. Default: accel.\n"
         "                            'accel' is the GPU presenter (OpenGL), or\n"
@@ -522,6 +530,16 @@ int main(int argc, char **argv)
     signal(SIGHUP, SIG_IGN);
 #endif
 
+#ifdef _WIN32
+    /* A developer build may sit two directories below the checkout layout.
+     * Remember the launch directory's layout before moving to the game data. */
+    char launchPortraitLayout[1024];
+    DWORD launchPortraitLength = GetFullPathNameA("portrait-layout.json",
+        sizeof launchPortraitLayout, launchPortraitLayout, NULL);
+    DWORD launchPortraitAttrs = (launchPortraitLength && launchPortraitLength < sizeof launchPortraitLayout)
+        ? GetFileAttributesA(launchPortraitLayout) : INVALID_FILE_ATTRIBUTES;
+#endif
+
     /* Anchor CWD to the binary's directory FIRST so the data/ grafs/ sound/
      * trees resolve relative to the exe regardless of where the user launched
      * from. (SWOS.ini and SWOS.log no longer live here — they go to the per-user
@@ -581,9 +599,19 @@ int main(int argc, char **argv)
      * two -- then reads as empty rather than as whatever the stack held, which a SWOS.ini
      * without the key got written back as its value ("enabled=" and two junk bytes). */
     memset(&opts, 0, sizeof opts);
+#ifdef SWOS_ANDROID_BUILD
+    opts.menu_portrait = 1;
+#endif
     opts.win_scale  = WIN_SCALE;
     opts.fullscreen = PLATFORM_FULLSCREEN_NONE;
     opts.renderer   = PLATFORM_RENDERER_ACCEL;
+#ifdef SWOS_ANDROID_BUILD
+    /* The emulator's GLES translator can swap black frames with the Sokol presenter.
+     * SDL's renderer presents the same indexed menu through its texture path. */
+    char emulator[PROP_VALUE_MAX];
+    if (__system_property_get("ro.kernel.qemu", emulator) && strcmp(emulator, "1") == 0)
+        opts.renderer = PLATFORM_RENDERER_SDL;
+#endif
     opts.vsync      = 0;          /* default off — opt-in only */
     opts.subpixel_scroll = 1;     /* default on — smooth sub-pixel scrolling */
     opts.scaling_smooth  = 1;     /* default on — even pixels at a non-integer scale */
@@ -707,11 +735,15 @@ int main(int argc, char **argv)
         if (probe) fclose(probe);
     }
     Settings_Load(&opts, ini_path);
-    /* Career+ fixed rules: retain league safety corrections and the classic
-     * three-substitution limit even if an older SWOS.ini says otherwise.
-     * Keep other tweaks (including improved AI) under user control. */
-    opts.tweaks |= Tweaks_Built(TWEAK_LEAGUE_CRASH_FIXES);
+    /* Career+ applies its world-specific substitutions at match setup.
+     * Keep the optional SWOS 2020 competition-data rewrite disabled. */
+    opts.tweaks |= Tweaks_Built(TWEAK_LEAGUE_CRASH_FIXES | TWEAK_CPU_CARDS | TWEAK_AI_INJURY_SUBS);
     opts.tweaks &= ~TWEAK_FIVE_SUBSTITUTES;
+    /* A leftover testing flag in SWOS.ini must not silently disable cards
+     * (including CPU red cards) and injuries in a normal Career+ match.
+     * The explicit SWOS_TEST_NO_INJURIES_CARDS environment override below
+     * is still available for automated testing. */
+    opts.no_injuries_cards = 0;
 
     /* Expose the live options + ini path to the arcade service menu so its
      * settings (game rules) can be written straight back to SWOS.ini. */
@@ -727,6 +759,27 @@ int main(int argc, char **argv)
 #endif
     for (int i = 1; i < argc; ++i) {
         const char *a = argv[i];
+#ifdef _WIN32
+        const char *portraitArg;
+        if (!strcmp(a, "--portrait-editor")) {
+            g_portraitEditorPath = launchPortraitAttrs != INVALID_FILE_ATTRIBUTES &&
+                !(launchPortraitAttrs & FILE_ATTRIBUTE_DIRECTORY)
+                ? launchPortraitLayout : "../portrait-layout.json";
+            continue;
+        }
+        if ((portraitArg = match_kv(a, "portrait-editor")) != NULL) {
+            g_portraitEditorPath = portraitArg;
+            continue;
+        }
+        if ((portraitArg = match_kv(a, "portrait-menu")) != NULL) {
+            g_portraitStartMenu = portraitArg;
+            continue;
+        }
+        if ((portraitArg = match_kv(a, "portrait-capture")) != NULL) {
+            g_portraitCapturePath = portraitArg;
+            continue;
+        }
+#endif
         const char *v;
         if (strcmp(a, "-f") == 0 || strcmp(a, "--fullscreen") == 0) {
             opts.fullscreen = PLATFORM_FULLSCREEN_DESKTOP;
@@ -1425,6 +1478,16 @@ int main(int argc, char **argv)
     DosMusic_SetMenuRecording(opts.menu_recording);
     DosMusic_SetTitleMidi(opts.title_midi);
     DosSound_SetCommentary(opts.commentary);
+#ifdef _WIN32
+    if (g_portraitEditorPath) {
+        opts.fullscreen = PLATFORM_FULLSCREEN_NONE;
+        opts.renderer = PLATFORM_RENDERER_SDL;
+        opts.arcade = 0;
+        opts.skip_intro = 1;
+        opts.skip_image_reels = 1;
+        opts.no_load_pause = 1;
+    }
+#endif
     { extern int _gArcadeMode; _gArcadeMode = opts.arcade; }
     Gameplay_SetStyle(opts.dos_gameplay);      /* the style, its flags and the OPTIONS row */
     { extern int _gOriginalFireHoldLockout;
@@ -1984,7 +2047,10 @@ int main(int argc, char **argv)
      * settings from a newer build). Existing values/comments are left as the
      * user wrote them. Done BEFORE Platform_Shutdown destroys the window, since
      * the getters used for any newly-added scale/fullscreen keys read SDL flags. */
-    Settings_AppendMissing(&opts, ini_path);
+#ifdef _WIN32
+    if (!g_portraitEditorPath)
+#endif
+        Settings_AppendMissing(&opts, ini_path);
 
     MatchReport_Flush(5000);        /* a match report still on its way to the server */
     Platform_Shutdown();

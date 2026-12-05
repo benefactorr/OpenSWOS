@@ -141,7 +141,7 @@ static int32_t assetSys_InitSource2(const uint8_t *filename, uint8_t *dest)
  * AssetSys_ResolveAssetList  (opcode 8) — list directory, RNL cmd=3
  * Queries available assets and filters against known source paths.
  * ================================================================ */
-static int32_t assetSys_ResolveAssetList(uint8_t *listBuf)
+static int32_t assetSys_ResolveAssetList(const uint8_t *extension, uint8_t *listBuf)
 {
     static uint16_t dummyWord;
     int32_t result;
@@ -155,7 +155,14 @@ static int32_t assetSys_ResolveAssetList(uint8_t *listBuf)
     a4 = listBuf;
 
     /* Dispatch cmd=3 (list directory) */
-    result = (int32_t)RobNorthenLoader_C(3, 0, assetFilename, a4 + 2);
+    uint32_t filter = 0;
+#ifdef SWOS_SDL_BUILD
+    if (extension && StringEquals(extension, (const uint8_t *)".TAC") == 0)
+        filter = 0x2E544143u;
+#else
+    (void)extension;
+#endif
+    result = (int32_t)RobNorthenLoader_C(3, filter, assetFilename, a4 + 2);
     d1val = _rnl_d1_return;
     if (result != 0)
         return result;
@@ -332,7 +339,7 @@ int16_t CAssetSys_Dispatch(uint16_t opcode, uint16_t param, void *name, void *de
     {
     case 2:  result = (int16_t)assetSys_InitSource0((const uint8_t *)name, (uint8_t *)dest); break;
     case 6:  result = (int16_t)assetSys_InitSource2((const uint8_t *)name, (uint8_t *)dest); break;
-    case 8:  result = (int16_t)assetSys_ResolveAssetList((uint8_t *)dest); break;
+    case 8:  result = (int16_t)assetSys_ResolveAssetList((const uint8_t *)name, (uint8_t *)dest); break;
     case 10: result = (int16_t)assetSys_DoCriticalOp((const uint8_t *)name, (uint8_t *)dest); break;
     case 12: result = (int16_t)assetSys_Op5ThenMaybe6((const uint8_t *)name); break;
     case 14: result = assetSys_SelectAndOpen(param); break;

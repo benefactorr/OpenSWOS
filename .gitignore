@@ -1,0 +1,13 @@
+# Local build output, QA work directories, and toolchains
+/build/
+/dist/
+/android-sdk/
+/android-ndk*/
+/toolchain/
+
+# Local game saves and Android signing material
+/bin/save/
+*.apk
+*.aab
+*.keystore
+*.jks

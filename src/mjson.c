@@ -134,9 +134,10 @@ int mjson(const char *s, int len, mjson_cb_t cb, void *ud) {
           i += 4;
           tok = MJSON_TOK_FALSE;
         } else if (c == '-' || ((c >= '0' && c <= '9'))) {
-          const char *end = NULL;
-          mystrtol(&s[i], &end);
-          if (end != NULL) i += (int) (end - &s[i] - 1);
+          // Tokenize within the supplied buffer without converting to long.
+          if (c == '-' && (++i == len || !is_digit(s[i])))
+            return MJSON_ERROR_INVALID_INPUT;
+          while (i + 1 < len && is_digit(s[i + 1])) ++i;
           tok = MJSON_TOK_NUMBER;
         } else if (c == '"') {
           int n = mjson_pass_string(&s[i + 1], len - i - 1);

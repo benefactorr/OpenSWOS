@@ -4,6 +4,8 @@
  * SWOS DOS Reversed by Zlatko Karakaš (https://github.com/zlatkok)
  */
 #include "replay_menu.h"
+#include "portrait_menu.h"
+#include "menu_dialog.h"
 #include "menu_system.h"
 #include "text_render.h"
 #include "blitter.h"
@@ -179,6 +181,18 @@ void ReplayExitMenuAfterFriendly(void)
     /* Initialize state */
     _replaySelected = 1;
     _paletteIndex = 0;
+
+#ifdef SWOS_ANDROID_BUILD
+    if (Platform_PortraitMenuPreferred()) {
+        extern uint16_t _menuFade;
+        const char *const choices[] = {(const char *)_aReplay, (const char *)_aExit};
+        _menuFade = 1;
+        _replaySelected = MenuDialog_Show("FULL TIME", "", choices, 2, 0) == 0;
+        FadeOutToBlack();
+        _menu_draw_x_offset = saved_x_offset;
+        return;
+    }
+#endif
 
 #ifdef SWOS_SDL_BUILD
     /* The boxes a mod shades (the PC menu shading: ModDef menuFill) are this screen's from here,

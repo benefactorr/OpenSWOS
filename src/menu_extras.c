@@ -18,6 +18,7 @@
 #ifdef SWOS_SDL_BUILD
 
 #include "display.h"
+#include "portrait_menu.h"
 #include "menu_system.h"
 #include "platform_sdl.h"
 #include "swos_io.h"
@@ -258,7 +259,14 @@ void MenuExtras_Drawn(void)
     if (!m)
         return;
     uint8_t *frame = (uint8_t *)(uintptr_t)_frontbufferBasePtr;
-    const int32_t sw = _screen_width, sh = _screen_height;
+    int32_t sw = _screen_width, sh = _screen_height;
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (g_portraitMenuTarget) {
+        frame = g_portraitMenuTarget;
+        sw = PORTRAIT_MENU_WIDTH;
+        sh = g_portraitMenuHeight;
+    }
+#endif
     uint32_t hash = 0;
     for (int32_t i = 0; i < kMaxEntries && frame; i++) {
         Extra *e = &m->entry[i];
@@ -286,7 +294,7 @@ void MenuExtras_Drawn(void)
                 const int32_t fx = x0 + x;
                 const uint8_t c = e->pixels[y * e->w + x];
                 if (c != 0xFF && fx >= 0 && fx < sw)
-                    frame[(size_t)fy * FRONTBUFFER_ROW_STRIDE_BYTES + (size_t)fx] = c;
+                    frame[(size_t)fy * sw + (size_t)fx] = c;
             }
         }
     }

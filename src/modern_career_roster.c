@@ -1,4 +1,8 @@
 #include "modern_career_roster.h"
+#include "player_profile.h"
+#include "career_status.h"
+#include "endian_helpers.h"
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,27 +20,53 @@ static int picked(const size_t slots[16], size_t candidate)
     return 0;
 }
 
-static size_t best_player(const ModernRoster *roster, const size_t slots[16], int role)
+static void read_player_skills(const PlayerFile *player, unsigned attrs[7])
+{
+    attrs[0] = (uint8_t)player->passing & 15;
+    attrs[1] = (uint8_t)player->velocityHeading >> 4;
+    attrs[2] = (uint8_t)player->velocityHeading & 15;
+    attrs[3] = (uint8_t)player->tacklingControl >> 4;
+    attrs[4] = (uint8_t)player->tacklingControl & 15;
+    attrs[5] = (uint8_t)player->speedFinishing >> 4;
+    attrs[6] = (uint8_t)player->speedFinishing & 15;
+}
+
+static unsigned player_quality(const PlayerFile *player, unsigned role, int classic)
+{
+    unsigned price = (uint8_t)player->price;
+    if (!role) return price <= 127 ? price : 0; /* GK ability is stored in the price byte. */
+    unsigned skills[7], attributes = 0;
+    read_player_skills(player, skills);
+    for (size_t i = 0; i < 7; ++i) attributes += classic ? skills[i] : skills[i] & 7;
+    return classic ? 2 * attributes + (price <= 49 ? price : 0) : attributes;
+}
+
+static size_t best_player(const void *records, size_t count, size_t stride,
+                          size_t offset, const size_t slots[16], int role,
+                          int available_only, int classic, uint16_t team)
 {
     size_t best = SIZE_MAX;
-    int bestPrice = -1;
-    for (size_t i = 0; i < roster->count; ++i) {
-        const ModernRosterPlayer *player = &roster->players[i];
-        if ((role >= 0 && player_role(player) != (unsigned)role) ||
-            !player->swos.playerName[0] || (uint8_t)player->swos.playerName[0] == 255 ||
+    unsigned best_quality = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const PlayerFile *player = (const void *)((const uint8_t *)records + i * stride + offset);
+        unsigned position = (player->positionAndFace & PF_POSITION_MASK) >> PF_POSITION_SHIFT;
+        if ((role >= 0 && position != (unsigned)role) ||
+            (role == -2 && position == 0) ||
+            !player->playerName[0] || (uint8_t)player->playerName[0] == 255 ||
             picked(slots, i))
             continue;
-        /* The 2026/27 value curve is monotonic over the stored price bands. */
-        unsigned price = (uint8_t)player->swos.price;
-        int comparable = price <= 49 ? (int)price : 0;
-        if (comparable > bestPrice) {
+        if (available_only && (Career_PlayerUnavailableForTeam(team, player, -1) ||
+            (classic && ((uint8_t)player->form == PLAYER_FORM_TRIALIST ||
+                         (uint8_t)player->form == PLAYER_FORM_RESERVE))))
+            continue;
+        unsigned quality = player_quality(player, position, classic);
+        if (best == SIZE_MAX || quality > best_quality) {
             best = i;
-            bestPrice = comparable;
+            best_quality = quality;
         }
     }
     return best;
 }
-
 int ModernCareer_Preferred16(const ModernRoster *r,size_t slots[16]) {
     size_t i,j;
     if (!r || !slots || !r->has_preferred16) return 0;
@@ -61,13 +91,30 @@ int ModernCareer_SetPreferred16(ModernRoster *r,const size_t slots[16]) {
     r->has_preferred16=1;
     return 1;
 }
+void ModernCareer_NormalizeDepartingSquad(ModernRoster *roster)
+{
+    for (size_t i = 0; i < roster->count; ++i) {
+        PlayerFile *player = &roster->players[i].swos;
+        unsigned form = (uint8_t)player->form;
+        if (!(player->positionAndFace & (PF_LOAN | PF_TRIALIST)) &&
+            form != PLAYER_FORM_TRIALIST && form != PLAYER_FORM_RESERVE)
+            continue;
+        unsigned role = player_role(&roster->players[i]);
+        unsigned value = player_quality(player, role, 0);
+        player->price = (int8_t)(value ? value : 1);
+        player->form = 0;
+        player->positionAndFace &= (uint8_t)~(PF_LOAN | PF_TRIALIST | PF_INFORM);
+    }
+    ModernCareer_ClearPreferred16(roster);
+}
+
 void ModernCareer_ClearPreferred16(ModernRoster *r) {
     if(!r)return;
     r->has_preferred16=0;memset(r->preferred16,0,sizeof r->preferred16);
 }
-int ModernCareer_SelectAI16(const ModernRoster *roster, size_t slots[16])
+static int select_ai(const void *records, size_t count, size_t stride, size_t offset,
+                     const uint8_t formation[11], int classic, uint16_t team, size_t slots[16])
 {
-    static const uint8_t formation[11] = {0, 1, 3, 3, 2, 4, 6, 6, 5, 7, 7};
     /* Position preferences follow SWOS's replacement search. */
     static const uint8_t alternatives[8][8] = {
         {0, 3, 6, 7, 1, 2, 4, 5},
@@ -79,27 +126,81 @@ int ModernCareer_SelectAI16(const ModernRoster *roster, size_t slots[16])
         {6, 4, 5, 3, 1, 2, 7, 0},
         {7, 6, 4, 5, 3, 1, 2, 0},
     };
-    if (!roster || !slots || roster->count < 16) return 0;
+    if (!records || !slots || count < 16) return 0;
     for (size_t i = 0; i < 16; ++i) slots[i] = SIZE_MAX;
 
-    slots[0] = best_player(roster, slots, 0);
+    slots[0] = best_player(records, count, stride, offset, slots, 0, 1, classic, team);
+    if (slots[0] == SIZE_MAX)
+        slots[0] = best_player(records, count, stride, offset, slots, 0, 0, classic, team);
+    if (!classic && slots[0] == SIZE_MAX)
+        slots[0] = best_player(records, count, stride, offset, slots, -2, 1, classic, team);
+    if (!classic && slots[0] == SIZE_MAX)
+        slots[0] = best_player(records, count, stride, offset, slots, -2, 0, classic, team);
     if (slots[0] == SIZE_MAX) return 0;
     /* Give every starter first claim on their natural position. Only then
      * fill gaps, so an early fallback cannot take a later exact match. */
-    for (size_t priority = 0; priority < 8; ++priority) {
+    for (int available = 1; available >= 0; --available)
+        for (size_t priority = 0; priority < 8; ++priority)
+            for (size_t i = 1; i < 11; ++i) {
+                unsigned role = alternatives[formation[i]][priority];
+                if (slots[i] == SIZE_MAX && role != 0)
+                    slots[i] = best_player(records, count, stride, offset, slots,
+                                           role, available, classic, team);
+            }
+    if (!classic)
         for (size_t i = 1; i < 11; ++i)
             if (slots[i] == SIZE_MAX)
-                slots[i] = best_player(roster, slots, alternatives[formation[i]][priority]);
-    }
+                slots[i] = best_player(records, count, stride, offset, slots, 0, 0, classic, team);
     for (size_t i = 1; i < 11; ++i)
         if (slots[i] == SIZE_MAX) return 0;
 
-    slots[11] = best_player(roster, slots, 0);
+    slots[11] = best_player(records, count, stride, offset, slots, 0, 1, classic, team);
     for (size_t i = 11; i < 16; ++i) {
-        if (slots[i] == SIZE_MAX) slots[i] = best_player(roster, slots, -1);
+        if (slots[i] == SIZE_MAX)
+            slots[i] = best_player(records, count, stride, offset, slots, classic ? -1 : -2, 1, classic, team);
+        if (!classic && slots[i] == SIZE_MAX)
+            slots[i] = best_player(records, count, stride, offset, slots, 0, 1, classic, team);
+        if (!classic && slots[i] == SIZE_MAX)
+            slots[i] = best_player(records, count, stride, offset, slots, -2, 0, classic, team);
+        if (slots[i] == SIZE_MAX)
+            slots[i] = best_player(records, count, stride, offset, slots, -1, 0, classic, team);
         if (slots[i] == SIZE_MAX) return 0;
     }
     return 1;
+}
+
+static const uint8_t default_roles[11] = {0, 1, 3, 3, 2, 4, 6, 6, 5, 7, 7};
+
+static const uint8_t *tactic_roles(uint8_t tactics)
+{
+    extern TeamTactics *_teamTacticsTable[];
+    extern void *_tacticPosMapPtrs[];
+    if (tactics >= 19 || !_teamTacticsTable[tactics]) return default_roles;
+    unsigned formation = (uint8_t)_teamTacticsTable[tactics]->ballOutOfPlayTactics;
+    return formation < 18 ? _tacticPosMapPtrs[formation] : default_roles;
+}
+
+int ModernCareer_SelectAI16(const ModernRoster *roster, size_t slots[16])
+{
+    return roster && select_ai(roster->players, roster->count, sizeof roster->players[0],
+                              offsetof(ModernRosterPlayer, swos), default_roles, 0, UINT16_MAX, slots);
+}
+
+int ModernCareer_SelectAI16ForTactics(const ModernRoster *roster, uint8_t tactics, uint16_t team, size_t slots[16])
+{
+    return roster && select_ai(roster->players, roster->count, sizeof roster->players[0],
+                              offsetof(ModernRosterPlayer, swos), tactic_roles(tactics), 0, team, slots);
+}
+
+void ClassicCareer_SelectAI(TeamFileEx *team)
+{
+    size_t slots[16];
+    if (!team || !select_ai(team->players, 16, sizeof team->players[0], 0,
+                            tactic_roles(team->team.tactics), 1, PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal), slots))
+        return;
+    for (size_t i = 0; i < 16; ++i)
+        team->team.playerNumbers[i] = (uint8_t)slots[i];
+    team->team.playerValuesDirty = TEAM_VALUES_DIRTY;
 }
 
 int ModernCareer_Select16(const ModernRoster *roster, size_t slots[16])
@@ -186,17 +287,6 @@ void ModernCareer_NameReplacement(const ModernWorld *world, PlayerFile *player,
         snprintf(surname, sizeof surname, "%s", oldSurname);
     snprintf(player->playerName, sizeof player->playerName, "%s %.*s", given,
              (int)(sizeof player->playerName - strlen(given) - 2), surname);
-}
-
-static void read_player_skills(const PlayerFile *player, unsigned attrs[7])
-{
-    attrs[0] = (uint8_t)player->passing & 15;
-    attrs[1] = (uint8_t)player->velocityHeading >> 4;
-    attrs[2] = (uint8_t)player->velocityHeading & 15;
-    attrs[3] = (uint8_t)player->tacklingControl >> 4;
-    attrs[4] = (uint8_t)player->tacklingControl & 15;
-    attrs[5] = (uint8_t)player->speedFinishing >> 4;
-    attrs[6] = (uint8_t)player->speedFinishing & 15;
 }
 
 static unsigned replacement_random(uint32_t *seed, unsigned limit)
@@ -320,6 +410,10 @@ ModernRosterPlayer ModernCareer_NewLoan(const ModernWorld *world, const ModernRo
             for (size_t i = 0; i < club->count; ++i)
                 if (!strcmp(club->players[i].id, loan.id)) { used = 1; break; }
         }
+#ifdef SWOS_SDL_BUILD
+        if (!used && world == ModernWorld_Active())
+            used = PlayerHistory_KnowsPlayer(loan.id);
+#endif
     } while (used);
     if (shirt <= 0) {
         for (shirt = 1; shirt < 100; ++shirt) {
@@ -376,6 +470,10 @@ static int transfer(ModernWorld *w, const char *pid, const char *from, const cha
     } else {
         ModernRoster_Remove(seller,player.id);
     }
+#ifdef SWOS_SDL_BUILD
+    if (w == ModernWorld_Active())
+        PlayerHistory_ModernMove(&player, seller, buyer);
+#endif
     return 1;
 }
 

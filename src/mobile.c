@@ -9,9 +9,8 @@
  * the app's internal storage on the first start, and again whenever the stamp changes (a new
  * version).
  *
- * The original game's data comes from a PC or Mac: the assets folder OpenSWOS Setup made, in
- * the player's folder (swos_io.c: Android/data/<app id>/files, iOS's Documents) -- copied over
- * Wi-Fi from the setup (src/phone_fetch.c), or by hand. Without it the game cannot start.
+ * Android packages this checkout's assets folder. On iOS, OpenSWOS Setup can copy
+ * that folder into the player's Documents over Wi-Fi (src/phone_fetch.c).
  */
 #include <SDL.h>
 #include <stdio.h>
@@ -25,34 +24,197 @@
 #include "phone_fetch.h"
 #ifdef SWOS_ANDROID_BUILD
 #include <jni.h>
+#include <android/asset_manager_jni.h>
 #endif
 
 #ifdef SWOS_MOBILE_BUILD
 
 #ifdef SWOS_ANDROID_BUILD
-/* The whole of one APK asset (SDL reads the APK for a relative path). The caller frees it. */
-static char *read_asset(const char *path, size_t *size)
+void Mobile_PortraitSurface(int metrics[8])
 {
-    SDL_RWops *in = SDL_RWFromFile(path, "rb");
-    char *buf = NULL;
-    size_t len = 0, cap = 0, got;
-    if (!in)
-        return NULL;
-    for (;;) {
-        if (len + 65536 + 1 > cap) {
-            char *more = (char *)realloc(buf, cap = (len + 65536 + 1) * 2);
-            if (!more) { free(buf); SDL_RWclose(in); return NULL; }
-            buf = more;
-        }
-        got = SDL_RWread(in, buf + len, 1, 65536);
-        if (got == 0)
-            break;
-        len += got;
+    JNIEnv *env = SDL_AndroidGetJNIEnv();
+    jobject activity = env ? SDL_AndroidGetActivity() : NULL;
+    if (!activity)
+        return;
+    jclass cls = (*env)->GetObjectClass(env, activity);
+    jmethodID method = cls ? (*env)->GetMethodID(env, cls, "getPortraitSurfaceMetrics", "()[I") : NULL;
+    jintArray data = method ? (*env)->CallObjectMethod(env, activity, method) : NULL;
+    if (data) {
+        (*env)->GetIntArrayRegion(env, data, 0, 8, metrics);
+        (*env)->DeleteLocalRef(env, data);
     }
-    SDL_RWclose(in);
-    buf[len] = '\0';
-    *size = len;
-    return buf;
+    if ((*env)->ExceptionCheck(env))
+        (*env)->ExceptionClear(env);
+    if (cls)
+        (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+void Mobile_PortraitExportDialog(int success)
+{
+    JNIEnv *env = SDL_AndroidGetJNIEnv();
+    jobject activity = env ? SDL_AndroidGetActivity() : NULL;
+    if (!activity)
+        return;
+    jclass cls = (*env)->GetObjectClass(env, activity);
+    jmethodID method = cls ? (*env)->GetMethodID(env, cls, "showPortraitExport", "(Z)V") : NULL;
+    if (method)
+        (*env)->CallVoidMethod(env, activity, method, (jboolean)success);
+    if ((*env)->ExceptionCheck(env))
+        (*env)->ExceptionClear(env);
+    if (cls)
+        (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+int Mobile_SetMenuPortrait(int portrait)
+{
+    JNIEnv *env = SDL_AndroidGetJNIEnv();
+    jobject activity = env ? SDL_AndroidGetActivity() : NULL;
+    if (!activity)
+        return 0;
+
+    jclass cls = (*env)->GetObjectClass(env, activity);
+    jmethodID method = cls ? (*env)->GetMethodID(env, cls, "setMenuPortrait", "(Z)V") : NULL;
+    if (method)
+        (*env)->CallVoidMethod(env, activity, method, (jboolean)portrait);
+    const int ok = method && !(*env)->ExceptionCheck(env);
+    if ((*env)->ExceptionCheck(env))
+        (*env)->ExceptionClear(env);
+    if (cls)
+        (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, activity);
+    return ok;
+}
+
+int Mobile_RestartSeason(const char *world, const char *action)
+{
+    JNIEnv *env = SDL_AndroidGetJNIEnv();
+    if (!env)
+        return 0;
+    jobject activity = SDL_AndroidGetActivity();
+    if (!activity)
+        return 0;
+    char args[64];
+    snprintf(args, sizeof args, "%s %s", world, action);
+    jclass cls = (*env)->GetObjectClass(env, activity);
+    jmethodID method = cls ? (*env)->GetMethodID(env, cls, "restartSeason", "(Ljava/lang/String;)V") : NULL;
+    jstring value = method ? (*env)->NewStringUTF(env, args) : NULL;
+    if (value)
+        (*env)->CallVoidMethod(env, activity, method, value);
+    int ok = value && !(*env)->ExceptionCheck(env);
+    if ((*env)->ExceptionCheck(env))
+        (*env)->ExceptionClear(env);
+    (*env)->DeleteLocalRef(env, value);
+    (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, activity);
+    return ok;
+}
+
+void Mobile_MigrateLegacySaves(void)
+{
+    JNIEnv *env = SDL_AndroidGetJNIEnv();
+    jobject activity = env ? SDL_AndroidGetActivity() : NULL;
+    if (!activity)
+        return;
+    jclass cls = (*env)->GetObjectClass(env, activity);
+    jmethodID method = cls ? (*env)->GetMethodID(env, cls, "migrateLegacySaves", "()V") : NULL;
+    if (method)
+        (*env)->CallVoidMethod(env, activity, method);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Legacy save migration failed");
+    }
+    (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+/* Keep SDL's pause/resume handling live while an external document activity
+ * owns the screen. SDL defers pausing until its background event is consumed.
+ * The game has no handler for that event. Leave other events queued. */
+JNIEXPORT void JNICALL
+Java_net_openswos_game_OpenSWOSActivity_pumpTacticPickerEvents(JNIEnv *env, jclass activity)
+{
+    (void)env;
+    (void)activity;
+    SDL_PumpEvents();
+    SDL_FlushEvent(SDL_APP_DIDENTERBACKGROUND);
+}
+
+/* Positive sizes contain the selected document. Zero opens the season's file list.
+ * A negative result means cancel (-1) or an unreadable document (-2). */
+int Mobile_PickTactic(uint8_t *buf, int capacity)
+{
+    extern void TacticLoad_Log(const char *format, ...);
+    TacticLoad_Log("enter Android JNI document picker capacity=%d", capacity);
+    if (!buf || capacity <= 0)
+        return -2;
+    JNIEnv *env = SDL_AndroidGetJNIEnv();
+    jobject activity = env ? SDL_AndroidGetActivity() : NULL;
+    if (!activity) {
+        TacticLoad_Log("Android JNI activity unavailable");
+        return -2;
+    }
+
+    jclass cls = (*env)->GetObjectClass(env, activity);
+    jmethodID method = cls ? (*env)->GetMethodID(env, cls, "pickTactic", "()[B") : NULL;
+    jbyteArray data = method ? (*env)->CallObjectMethod(env, activity, method) : NULL;
+    int size = -1;
+    if (data) {
+        size = (*env)->GetArrayLength(env, data);
+        TacticLoad_Log("JNI returned byte array size=%d", size);
+        if (size > capacity || size == 1)
+            size = -2;
+        else if (size > 0)
+            (*env)->GetByteArrayRegion(env, data, 0, size, (jbyte *)buf);
+        (*env)->DeleteLocalRef(env, data);
+    }
+    if (!method || (*env)->ExceptionCheck(env)) {
+        TacticLoad_Log("Android JNI document picker method or call failed");
+        (*env)->ExceptionClear(env);
+        size = -2;
+    }
+    (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, activity);
+    return size;
+}
+
+/* Use AssetManager directly: SDL_RWFromFile resolves private files before APK assets. */
+char *Mobile_ReadApkAsset(const char *path, size_t *size)
+{
+    *size = 0;
+    JNIEnv *env = SDL_AndroidGetJNIEnv();
+    jobject activity = env ? SDL_AndroidGetActivity() : NULL;
+    if (!activity)
+        return NULL;
+    jclass cls = (*env)->GetObjectClass(env, activity);
+    jmethodID method = cls ? (*env)->GetMethodID(env, cls, "getAssets",
+                                                "()Landroid/content/res/AssetManager;") : NULL;
+    jobject assets = method ? (*env)->CallObjectMethod(env, activity, method) : NULL;
+    AAssetManager *manager = assets ? AAssetManager_fromJava(env, assets) : NULL;
+    AAsset *asset = manager ? AAssetManager_open(manager, path, AASSET_MODE_BUFFER) : NULL;
+    char *copy = NULL;
+    if (asset) {
+        const off64_t length = AAsset_getLength64(asset);
+        const void *data = AAsset_getBuffer(asset);
+        if (data && length > 0 && (uint64_t)length < SIZE_MAX) {
+            copy = malloc((size_t)length + 1);
+            if (copy) {
+                memcpy(copy, data, (size_t)length);
+                copy[length] = 0;
+                *size = (size_t)length;
+            }
+        }
+        AAsset_close(asset);
+    }
+    if ((*env)->ExceptionCheck(env))
+        (*env)->ExceptionClear(env);
+    if (assets)
+        (*env)->DeleteLocalRef(env, assets);
+    if (cls)
+        (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, activity);
+    return copy;
 }
 
 static void make_dirs(const char *path)
@@ -95,7 +257,7 @@ static const char *android_data_dir(void)
     if (!internal)
         return NULL;
     snprintf(root, sizeof root, "%s/game", internal);
-    char *manifest = read_asset("game.manifest", &msize);
+    char *manifest = Mobile_ReadApkAsset("game.manifest", &msize);
     if (!manifest) {
         fprintf(stderr, "[mobile] the APK has no game.manifest: its data is missing\n");
         return NULL;
@@ -126,9 +288,9 @@ static const char *android_data_dir(void)
         char *rel = strchr(line, ' ');
         if (rel) {
             size_t size = 0;
-            char *data = read_asset(rel + 1, &size);
+            char *data = Mobile_ReadApkAsset(rel + 1, &size);
             snprintf(path, sizeof path, "%s/%s", root, rel + 1);
-            if (!data || write_file(path, data, size) != 0) {
+            if (!data || size != strtoull(line, NULL, 10) || write_file(path, data, size) != 0) {
                 fprintf(stderr, "[mobile] could not unpack %s\n", rel + 1);
                 free(data);
                 free(manifest);
@@ -144,7 +306,7 @@ static const char *android_data_dir(void)
     }
     /* (the manifest itself, whole: read again -- its lines were cut above) */
     free(manifest);
-    manifest = read_asset("game.manifest", &msize);
+    manifest = Mobile_ReadApkAsset("game.manifest", &msize);
     snprintf(path, sizeof path, "%s/game.manifest", root);
     if (!manifest || write_file(path, manifest, msize) != 0) {
         free(manifest);
@@ -165,7 +327,12 @@ void Mobile_SetHints(void)
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
+#ifdef SWOS_ANDROID_BUILD
+    SDL_SetHintWithPriority(SDL_HINT_MOUSE_TOUCH_EVENTS, "0", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_TOUCH_MOUSE_EVENTS, "0", SDL_HINT_OVERRIDE);
+#else
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");      /* (the controls read the fingers) */
+#endif
 }
 
 const char *Mobile_DataDir(void)

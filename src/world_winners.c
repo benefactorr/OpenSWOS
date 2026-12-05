@@ -502,6 +502,13 @@ static Menu_WorldWinners s_winnersMenu = {
 };
 
 /* The page's lines into its entries, PREV / NEXT shown when there is a page that way. */
+#if defined(SWOS_ANDROID_BUILD) || defined(_WIN32)
+const uint8_t *WorldWinners_MenuData(void)
+{
+    return (const uint8_t *)&s_winnersMenu;
+}
+#endif
+
 static void fill(void)
 {
     for (int32_t i = 0; i < WN_LINES; i++) {

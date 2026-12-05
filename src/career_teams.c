@@ -1,5 +1,7 @@
 #ifdef SWOS_SDL_BUILD
 #include "modern_career_runtime.h"
+#include "play_match_menu.h"
+#include "career_cards.h"
 #include "modern_national.h"
 #endif
 /*
@@ -15,6 +17,7 @@
  */
 
 #include "career_teams.h"
+#include "job_offers.h"
 #include <stdio.h>    /* (Career_PeekTeam) */
 #include <stdlib.h>   /* (Career_ForEachClub) */
 #include <string.h>
@@ -196,6 +199,30 @@ TeamFileEx *ClassicCareer_CachedTeam(uint16_t teamId)
     return findTeamInCache(teamId, &team, &index) == 0 ? team : findTeamInTmdBuffer(teamId);
 }
 #endif
+
+void Career_SelectOpponent(TeamFileEx *team)
+{
+#ifdef SWOS_SDL_BUILD
+    if (!team || team == &_careerTeam || team->team.teamControls > TEAM_COMPUTER ||
+        PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal) == _selTeamNumber)
+        return;
+    if (team->team.countryNumber >= CN_EUROPE && team->team.countryNumber <= CN_OCEANIA) {
+        if (CareerCards_Active()) ClassicCareer_SelectAI(team);
+        return;
+    }
+    if (ModernRuntime_Enabled()) {
+        ModernRuntime_RefreshOpponent(ModernWorld_Active(), team, _selTeamNumber);
+    } else {
+        ClassicCareer_SelectAI(team);
+        if (team == (TeamFileEx *)_currentTeam) {
+            extern uint8_t _playerPositions[];
+            memcpy(_playerPositions, team->team.playerNumbers, 16);
+        }
+    }
+#else
+    (void)team;
+#endif
+}
 
 __attribute__((used, externally_visible))
 TeamFileEx *GetTeamPointer(uint16_t teamId)
@@ -448,6 +475,10 @@ unsigned Career_SyncClubPlayerCopies(uint16_t teamId, uint16_t slot, const Playe
             TeamFileEx *team = &copies[copy].teams[i];
             if (PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal) == teamId) {
                 team->players[slot] = *player;
+#ifdef SWOS_SDL_BUILD
+                if (!ModernRuntime_Enabled())
+                    Career_SelectOpponent(team);
+#endif
                 team->team.playerValuesDirty = TEAM_VALUES_DIRTY;
                 ++updated;
             }
@@ -1883,6 +1914,9 @@ void Career_AdvanceToNextTeamSelectionKeyCacheEntry(void)
             _seasonFinished = 1;
             _careerFinished = 1;
             Career_FillCurrentSeasonInfo();
+#ifdef SWOS_SDL_BUILD
+            Career_MaybeGenerateNationalOffer();
+#endif
             return;
         }
         /* Stride bounds check — see TeamSelectionKeyCache_GetListPtr for
@@ -1901,6 +1935,9 @@ void Career_AdvanceToNextTeamSelectionKeyCacheEntry(void)
         if (ptr[4] == 0) {
             _teamSelectionKeyCacheIndex = d0;
             _teamSelectionKeyCacheOffset = (uint16_t)((uintptr_t)ptr - (uintptr_t)_teamSelectionKeyCache);
+#ifdef SWOS_SDL_BUILD
+            Career_MaybeGenerateNationalOffer();
+#endif
             return;
         }
     }

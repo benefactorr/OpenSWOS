@@ -3,6 +3,7 @@
  * SWOS Amiga C/68000 Reversed by Ben Baker (https://github.com/benbaker76)
  * SWOS DOS Reversed by Zlatko Karakaš (https://github.com/zlatkok)
  */
+#include "portrait_menu.h"
 #include "text_render.h"
 #include "display.h"
 #ifdef SWOS_SDL_BUILD
@@ -76,22 +77,50 @@ static void blitGlyphBitplanes(uint16_t sprIdx, int16_t dstX, int16_t dstY,
     uint8_t *dstBase = (uint8_t *)(uintptr_t)_frontbufferBasePtr + _menu_draw_x_offset;
     if (!data || !dstBase) return;
 
+    int width = _screen_width, height = SCREEN_HEIGHT;
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (g_portraitMenuTarget) {
+        dstBase = g_portraitMenuTarget;
+        dstX += _menu_draw_x_offset;
+        width = PORTRAIT_MENU_WIDTH;
+        height = g_portraitMenuHeight;
+    }
+#endif
     int16_t glyphW = spr->pixWidth;
     int16_t glyphH = spr->nlines;
     int16_t pitch  = spr->wquads * 16;       /* chunky row stride */
+#ifdef SWOS_NATIVE_PORTRAIT
+    const int scale = g_portraitMenuTarget ? g_portraitGlyphScale : 100;
+    const int sourceW = glyphW, sourceH = glyphH;
+    glyphW = PortraitScale(glyphW, scale);
+    glyphH = PortraitScale(glyphH, scale);
+#endif
 
     for (int16_t py = 0; py < glyphH; py++) {
         int16_t dy = dstY + py;
-        if (dy < 0 || dy >= SCREEN_HEIGHT) continue;
+        if (dy < 0 || dy >= height) continue;
 
-        const uint8_t *srcRow = data + (size_t)py * pitch;
-        uint8_t       *dstRow = dstBase + (size_t)dy * FRONTBUFFER_ROW_STRIDE_BYTES;
+        int sourceY = py;
+#ifdef SWOS_NATIVE_PORTRAIT
+        if (scale != 100)
+            sourceY = py * sourceH / glyphH;
+#endif
+        const uint8_t *srcRow = data + (size_t)sourceY * pitch;
+        uint8_t       *dstRow = dstBase + (size_t)dy * width;
 
+#ifdef SWOS_NATIVE_PORTRAIT
+        int left = width, right = 0;
+#endif
         for (int16_t px = 0; px < glyphW; px++) {
             int16_t dx = dstX + px;
-            if (dx < 0 || dx >= _screen_width) continue;
+            if (dx < 0 || dx >= width) continue;
 
-            uint8_t src = srcRow[px];
+            int sourceX = px;
+#ifdef SWOS_NATIVE_PORTRAIT
+            if (scale != 100)
+                sourceX = px * sourceW / glyphW;
+#endif
+            uint8_t src = srcRow[sourceX];
             uint8_t bodyBit   = (uint8_t)((src >> 1) & 1u);                  /* glyph body  = colour 2 */
             uint8_t shadowBit = (uint8_t)((src >> GLYPH_SHADOW_PLANE) & 1u); /* glyph shadow = colour 8 */
             if (bodyBit == 0 && shadowBit == 0) continue;
@@ -102,8 +131,18 @@ static void blitGlyphBitplanes(uint16_t sprIdx, int16_t dstX, int16_t dstY,
              * (AGA/SDL) build. Identical to the old per-plane remap on 4-plane OCS. */
             uint8_t out = bodyBit ? (uint8_t)color
                                   : (uint8_t)(1u << GLYPH_SHADOW_PLANE);
-            if (out) dstRow[dx] = out;
+            if (out) {
+                dstRow[dx] = out;
+#ifdef SWOS_NATIVE_PORTRAIT
+                if (dx < left) left = dx;
+                right = dx + 1;
+#endif
+            }
         }
+#ifdef SWOS_NATIVE_PORTRAIT
+        if (g_portraitMenuTarget && right > left)
+            PortraitOverrides_TextSpan(dy, left, right);
+#endif
     }
 }
 
@@ -332,6 +371,15 @@ restart_blit_span:
  *
  * Measures the pixel width of a text string using a CharTable.
  * ================================================================ */
+static int menu_glyph_advance(int advance)
+{
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (g_portraitMenuTarget)
+        return PortraitScale(advance, g_portraitGlyphScale);
+#endif
+    return advance;
+}
+
 __attribute__((used, externally_visible))
 uint16_t GetTextWidth(uint8_t *text, uint8_t *charsTable)
 {
@@ -353,13 +401,13 @@ uint16_t GetTextWidth(uint8_t *text, uint8_t *charsTable)
      * slots that hold glyphs get reloaded between phases. */
     while ((ch = *text++) != 0) {
         if (ch == ' ') {
-            width += spaceWidth;
+            width += menu_glyph_advance(spaceWidth);
         } else {
             uint16_t idx = (uint16_t)convTable[(uint8_t)(ch - ' ')];
             idx += sprIdxOff;
             SpriteGraphics *sprHeader = sprGfxTable[idx];
             uint16_t pixWidth = (uint16_t)sprHeader->pixWidth;
-            width += pixWidth + charSpacing;
+            width += menu_glyph_advance(pixWidth + charSpacing);
         }
     }
 
@@ -385,11 +433,22 @@ uint16_t DrawMenuText(uint16_t x, uint16_t y, uint16_t color,
 
     int16_t curX = (int16_t)x;
     int16_t nextX = curX;
+    int width = _screen_width;
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (g_portraitMenuTarget)
+        width = PORTRAIT_MENU_WIDTH;
+#endif
     uint8_t ch;
 
     while ((ch = *text++) != 0) {
         if (ch == ' ') {
-            nextX = curX + (int16_t)spaceWidth;
+            nextX = curX + menu_glyph_advance(spaceWidth);
+#ifdef SWOS_NATIVE_PORTRAIT
+            if (g_portraitMenuTarget) {
+                curX = nextX;
+                continue;
+            }
+#endif
             if (curX < 0) {
                 curX = nextX;
                 continue;
@@ -398,7 +457,7 @@ uint16_t DrawMenuText(uint16_t x, uint16_t y, uint16_t color,
              * render width is (362 at 4:3 here), so a right-aligned entry ends past
              * 336 and lost its last glyph ("CONNECTE"). On the Amiga the two are the
              * same number (display.h). */
-            if ((uint16_t)nextX >= _screen_width)
+            if ((uint16_t)nextX >= width)
                 break;
             curX = nextX;
             continue;
@@ -411,13 +470,23 @@ uint16_t DrawMenuText(uint16_t x, uint16_t y, uint16_t color,
 
         SpriteGraphics *sprHeader = sprGfxTable[idx];
         uint16_t pixWidth = (uint16_t)sprHeader->pixWidth;
-        nextX = curX + (int16_t)pixWidth + (int16_t)charSpacing;
+        nextX = curX + menu_glyph_advance(pixWidth + charSpacing);
 
+#ifdef SWOS_NATIVE_PORTRAIT
+        if (g_portraitMenuTarget) {
+            if (curX >= width)
+                break;
+            if (nextX > 0)
+                blitStringToFrontBuffer(sprIdx, curX, (int16_t)y, color);
+            curX = nextX;
+            continue;
+        }
+#endif
         if (curX < 0) {
             curX = nextX;
             continue;
         }
-        if ((uint16_t)nextX >= _screen_width)
+        if ((uint16_t)nextX >= width)
             break;
 
         blitStringToFrontBuffer(sprIdx, curX, (int16_t)y, color);

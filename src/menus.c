@@ -1,3 +1,5 @@
+#include <limits.h>
+#include "portrait_menu.h"
 #include "season_switch.h"
 #include <stdio.h>
 #ifdef SWOS_SDL_BUILD
@@ -5,6 +7,7 @@
 #include "career_autopilot.h"
 #include "modern_national.h"
 #include "transfer_market.h"
+#include "manager_career.h"
 #include <stdio.h>
 #endif
 /*
@@ -49,6 +52,7 @@
 #include "test_rules.h"
 #include "display.h"            /* AGA: which Amiga display this build is */
 #include "menu_system.h"
+#include "player_profile.h"
 #include "online_menus.h"
 #include "mods.h"          /* Mods_OnlineSignature: MULTIPLAYER logs the mods it plays with */   /* MULTIPLAYER opens SWOS 2020's online flow */
 #include "credits_menu.h"   /* CREDITS (SDL) */
@@ -995,6 +999,11 @@ void SquadOnSelect11(void)
 __attribute__((used, externally_visible))
 void SquadOnSelect45(void)
 {
+#ifdef SWOS_SDL_BUILD
+    extern int SquadBrowseReserve(int direction);
+    if (SquadBrowseReserve(1))
+        return;
+#endif
     static const int16_t squad45Items[] = { 23, 44, -1 };
     RotatePlayersLeft((TeamFileEx *)_squadTeamFilePtr, 5);
     DrawMenuItemsWaitForVSync(squad45Items);
@@ -1254,15 +1263,24 @@ static void squadSwapPlayersAtIndices(uint16_t prevFileIdx, uint16_t currFileIdx
  * slot from entry y-coordinate delta, resolves via
  * GetPlayerInfoBreakPosition, handles swap or select/deselect. */
 __attribute__((used, externally_visible))
+#ifdef SWOS_SDL_BUILD
+static unsigned squad_display_slot(unsigned row);
+#else
+#define squad_display_slot(row) (row)
+#endif
 void SquadCommon(void *entryPtr)
 {
     MenuEntry *a5 = (MenuEntry *)entryPtr;
     uint16_t d6 = a5->ordinal - _menuEntries[28].ordinal;
+#ifdef SWOS_ANDROID_BUILD
+    if (a5->ordinal >= 64)
+        d6 = 17 + a5->ordinal - 64;
+#endif
     uint16_t d1 = d6;
 
     TeamFileEx *teamPtr = (TeamFileEx *)_squadTeamFilePtr;
     uint16_t outSlot, outPlayerIndex;
-    GetPlayerInfoBreakPosition(teamPtr, d1, &outSlot, &outPlayerIndex);
+    GetPlayerInfoBreakPosition(teamPtr, squad_display_slot(d1), &outSlot, &outPlayerIndex);
     d6 = outSlot;
     uint16_t d7 = outPlayerIndex;
 
@@ -1302,6 +1320,38 @@ void SquadCommon(void *entryPtr)
 
 extern uint16_t _isNationalSquad;
 extern uint16_t _squadDisplayCount;
+#ifdef SWOS_SDL_BUILD
+static unsigned squadReserveOffset;
+
+int SquadCanBrowseReserves(void)
+{
+    return _gameType == GAME_TYPE_CAREER && _squadDisplayCount > 17;
+}
+
+int SquadBrowseReserve(int direction)
+{
+    if (_gameType != GAME_TYPE_CAREER)
+        return 0;
+    if (SquadCanBrowseReserves()) {
+        squadReserveOffset = PlayerProfile_CycleReserve(squadReserveOffset,
+                                                       _squadDisplayCount - 16, direction);
+        DrawMenu();
+    }
+    return 1;
+}
+
+void SquadPreviousReserve(void)
+{
+    SquadBrowseReserve(-1);
+}
+
+static unsigned squad_display_slot(unsigned row)
+{
+    if (_gameType == GAME_TYPE_CAREER && row >= 16 && row < _squadDisplayCount)
+        return 16 + (row - 16 + squadReserveOffset) % (_squadDisplayCount - 16);
+    return row;
+}
+#endif
 extern TeamFileEx _careerTeam;
 extern uint8_t *_currentCompetitionPtr;
 extern uint8_t *_secondaryCompetitionPtr;
@@ -1690,6 +1740,10 @@ void SquadAfterDrawCommon(void *entryPtr)
 {
     MenuEntry *a5 = (MenuEntry *)entryPtr;
     uint16_t d7 = a5->ordinal - 0x1C;
+#ifdef SWOS_ANDROID_BUILD
+    if (a5->ordinal >= 64)
+        d7 = 17 + a5->ordinal - 64;
+#endif
     TeamFileEx *teamBase = (TeamFileEx *)_squadTeamFilePtr;
     TeamFile *tf = &teamBase->team;
     uint16_t d5;
@@ -1723,7 +1777,7 @@ void SquadAfterDrawCommon(void *entryPtr)
      * GetPlayerInfoBreakPosition returns a base pointer;
      * PlayerFile data starts sizeof(TeamFile) bytes in. */
     uint16_t d6_breakPos, d4_fileIdx;
-    uint8_t *player = GetPlayerInfoBreakPosition(teamBase, d7, &d6_breakPos, &d4_fileIdx);
+    uint8_t *player = GetPlayerInfoBreakPosition(teamBase, squad_display_slot(d7), &d6_breakPos, &d4_fileIdx);
     PlayerFile *pf = (PlayerFile *)(player + sizeof(TeamFile));
 
     /* Check if injured — DISPLAY decision (row goes red), so use the honest
@@ -2016,9 +2070,83 @@ void SquadAfterDrawCommon(void *entryPtr)
 
     ModHooks_PlayerRowDrawn(0 /* MODROWS_SQUAD */, PACK_BE_U16(tf->countryNumber, tf->teamOrdinal),
                             (uint8_t)d4_fileIdx, (int16_t)d7, 46, 18, pf);
+#ifdef SWOS_ANDROID_BUILD
+    if (g_portraitMenuTarget)
+        for (int i = 46; i <= 63; i++)
+            _menuEntries[i].dwHeight = a5->dwHeight;
+#endif
     /* Draw 18 entries starting from entry 46 */
+#ifdef SWOS_SDL_BUILD
+    PlayerProfile_Row((const TeamFileEx *)(player - d4_fileIdx * sizeof(PlayerFile)),
+                      d4_fileIdx, &_menuEntries[46], a5);
+#endif
     DrawMultipleItems(18, &_menuEntries[46]);
+#ifdef SWOS_SDL_BUILD
+    PlayerProfile_Row(NULL, 0, NULL, NULL);
+#endif
 }
+
+#ifdef SWOS_NATIVE_PORTRAIT
+/* The unpacker reserves additional slot entries before allocating strings.
+ * These feed the original drawing and selection callbacks with slot ordinals. */
+void SquadPortrait_Layout(Menu *menu, int height)
+{
+    enum { FIRST = 28, LAST_ORIGINAL = 44, ROTATE = 45, EXTRA = 64 };
+    int count = _squadDisplayCount > 32 ? 32 : _squadDisplayCount;
+    if (PortraitPreview_IsFixture())
+        count = 25;
+    if (!count)
+        return;
+
+    _menuEntries[23].y = height - 80;
+    _menuEntries[24].y = _menuEntries[25].y = height - 76;
+    _menuEntries[4].y = _menuEntries[5].y = height - 64;
+    _menuEntries[26].y = _menuEntries[27].y = height - 64;
+    static const uint8_t actions[] = {6, 8, 11, 9, 10};
+    int visible = 0;
+    for (unsigned i = 0; i < sizeof actions; i++) {
+        const MenuEntry *e = &_menuEntries[actions[i]];
+        if (!e->isInvisible && e->dwWidth && e->dwHeight)
+            visible++;
+    }
+    if (visible) {
+        const int width = (PORTRAIT_MENU_WIDTH - 28) / visible;
+        int column = 0;
+        for (unsigned i = 0; i < sizeof actions; i++) {
+            MenuEntry *e = &_menuEntries[actions[i]];
+            if (!e->isInvisible && e->dwWidth && e->dwHeight) {
+                e->x = 14 + column++ * width;
+                e->y = height - 49;
+                e->dwWidth = width - 4;
+                e->dwHeight = 35;
+            }
+        }
+    }
+    const MenuEntry rowTemplate = _menuEntries[LAST_ORIGINAL];
+    for (int row = 0; row < count; row++) {
+        const int ordinal = row < 17 ? FIRST + row : EXTRA + row - 17;
+        MenuEntry *e = &_menuEntries[ordinal];
+        if (ordinal >= EXTRA) {
+            *e = rowTemplate;
+            e->ordinal = ordinal;
+        }
+        e->isInvisible = 0;
+        e->upEntry = row == 0 ? -1 : ordinal == EXTRA ? LAST_ORIGINAL : ordinal - 1;
+        e->downEntry = row + 1 >= count ? 8 : ordinal == LAST_ORIGINAL ? EXTRA : ordinal + 1;
+        if (ordinal >= LAST_ORIGINAL)
+            e->leftEntry = -1;
+    }
+    _menuEntries[ROTATE].isInvisible = 1;
+    for (int i = EXTRA + (count > 17 ? count - 17 : 0); i < 79; i++)
+        _menuEntries[i].isInvisible = 1;
+    const int last = count > 17 ? EXTRA + count - 18 : FIRST + count - 1;
+    for (int i = 0; i < FIRST; i++) {
+        MenuEntry *e = &_menuEntries[i];
+        if (e->upEntry == ROTATE || e->upEntry == LAST_ORIGINAL)
+            e->upEntry = last;
+    }
+}
+#endif
 
 /* SquadFinish (SWOS2.s line 48543)
  * Called as the squad menu's onReturn/setup callback.
@@ -2052,6 +2180,9 @@ void SquadFinish(void)
         displayCount = _careerNumPlayers;
     }
     _squadDisplayCount = displayCount;
+#ifdef SWOS_SDL_BUILD
+    squadReserveOffset = 0;
+#endif
 
     /* Reset selection state */
     _squadPrevHighlightedMenuEntryPtr = (MenuEntry *)0;
@@ -2232,8 +2363,33 @@ void SquadInit(void)
 
 extern uint16_t _showPrereleaseCounter;
 
-/* OptionsMenuBeforeDraw: clears prerelease counter on menu entry. Also the onReturn:
- * coming back from CONTROLS unpacks the menu again, rows 17/18 visible. */
+#ifdef SWOS_ANDROID_BUILD
+static const char *menu_orientation_text(void)
+{
+    return Platform_PortraitMenuPreferred() ? "PORTRAIT" : "CLASSIC";
+}
+
+static void change_menu_orientation(MenuEntry *entry)
+{
+    extern PlatformInitOptions *g_arcadeOpts;
+    extern const char *g_arcadeIniPath;
+    if (!g_arcadeOpts)
+        return;
+    g_arcadeOpts->menu_portrait ^= 1;
+    g_arcadeOpts->menu_orientation_changed = 1;
+    if (g_arcadeIniPath)
+        Settings_Save(g_arcadeOpts, g_arcadeIniPath);
+    if (!g_arcadeOpts->menu_portrait) {
+        extern uint8_t _optionsMenu[];
+        RestorePreviousMenu(entry, _optionsMenu);
+    } else {
+        entry->fg = (uintptr_t)menu_orientation_text();
+    }
+    DrawMenu();
+}
+#endif
+
+/* Options is unpacked both on entry and when returning from another menu. */
 __attribute__((used, externally_visible))
 void OptionsMenuBeforeDraw(void)
 {
@@ -2278,6 +2434,25 @@ void OptionsMenuBeforeDraw(void)
         }
     }
 
+#ifdef SWOS_ANDROID_BUILD
+    /* Career+ frees the old WORLD row in both the packed and JSON menus. */
+    MenuEntry *caption = &_menuEntries[21];
+    MenuEntry *value = &_menuEntries[22];
+    caption->fg = (uintptr_t)"MENU ORIENTATION";
+    caption->isInvisible = 0;
+    value->content = ENTRY_STRING;
+    value->fg = (uintptr_t)menu_orientation_text();
+    value->onSelect = change_menu_orientation;
+    value->isInvisible = 0;
+    value->upEntry = 16;
+    value->downEntry = _menuEntries[16].downEntry;
+    _menuEntries[value->downEntry].upEntry = 22;
+    _menuEntries[16].downEntry = 22;
+    if (!_menuEntries[28].isInvisible) {
+        _menuEntries[27].y = 140;
+        _menuEntries[28].y = 140;
+    }
+#endif
 #else
     /* WORLD (21/22), MODS (23/24) and LANGUAGE (25/26) are SDL only: the Amiga's world and mods
      * are its drawer's (OpenSWOS Setup writes data/WORLD and data/MODS), and it has no
@@ -2850,14 +3025,48 @@ void CareerOverInit(void)
 __attribute__((used, externally_visible))
 void ViewSquadOnSelect21(void)
 {
+#ifdef SWOS_SDL_BUILD
+    extern int ViewSquadBrowseReserve(int direction);
+    if (ViewSquadBrowseReserve(1))
+        return;
+#endif
     RotatePlayersLeft((TeamFileEx *)_squadTeamPtr, 5);
     CallDrawMenuItem(&_menuEntries[20]);
 }
 
 /* SelectNationalTeamOnSelect25 (line 78600): rotate career team and redraw entry 24 */
 __attribute__((used, externally_visible))
+#ifdef SWOS_SDL_BUILD
+static unsigned nationalReserveOffset;
+
+int NationalSquadCanBrowseReserves(void)
+{
+    return _gameType == GAME_TYPE_CAREER && _careerNumPlayers > 17;
+}
+
+static void national_browse_reserves(int direction)
+{
+    if (NationalSquadCanBrowseReserves()) {
+        nationalReserveOffset = PlayerProfile_CycleReserve(nationalReserveOffset,
+                                                          _careerNumPlayers - 16, direction);
+        DrawMenu();
+    }
+}
+
+void NationalSquadPreviousReserve(void)
+{
+    national_browse_reserves(-1);
+}
+#endif
+
 void SelectNationalTeamOnSelect25(void)
 {
+#ifdef SWOS_SDL_BUILD
+    if (_gameType == GAME_TYPE_CAREER) {
+        national_browse_reserves(1);
+        return;
+    }
+#endif
     RotatePlayersLeft(&_careerTeam, 5);
     CallDrawMenuItem(&_menuEntries[24]);
 }
@@ -3382,7 +3591,11 @@ extern uintptr_t _savedContestEntryPtr;
 extern uintptr_t _savedContestRoundPtr;
 extern uint16_t _gameListY;
 extern uint16_t _contestEntryHeight;
-extern void *_gameListArray[28];          /* 14 pairs of 2 pointers (28 entries) */
+#ifdef SWOS_ANDROID_BUILD
+extern void *_gameListArray[2 * PORTRAIT_CONTEST_ROWS];
+#else
+extern void *_gameListArray[28];
+#endif
 extern uint16_t _columnMarker;
 extern uint16_t _cglmVar3;
 extern uint16_t _seasonFinished;
@@ -3698,7 +3911,11 @@ void BuildGameListArrayFromTeamSelectionKeyCache(void)
     const unsigned count = _teamSelectionKeyCache_ListCount;
     unsigned used = 0;
     size_t offset = 0;
-    const unsigned rows = sizeof _gameListArray / (2 * sizeof _gameListArray[0]);
+    unsigned rows = 14;
+#ifdef SWOS_ANDROID_BUILD
+    if (Platform_PortraitMenuPreferred())
+        rows = PORTRAIT_CONTEST_ROWS;
+#endif
 
     for (unsigned index = 0; index < count && used < rows; ++index) {
         size_t remaining = sizeof _teamSelectionKeyCache - offset;
@@ -4433,7 +4650,14 @@ void ViewWorldMenu(void)
             return;
         }
     }
+#ifdef SWOS_SDL_BUILD
+    extern unsigned CareerWorldSquadView;
+    ++CareerWorldSquadView;
+#endif
     Career_ViewOrEditCompetitionSlot(selected, _contestLeagueNumber);
+#ifdef SWOS_SDL_BUILD
+    --CareerWorldSquadView;
+#endif
     ContestMenuOnReturn();
 }
 
@@ -5613,7 +5837,7 @@ extern uint8_t  _nationalityOrdinalsArray[];
 
 /* Build the career manager's nationality choices from the base list.
  * The classic career includes the national teams installed by Career+.
- * The modern picker retains its existing historical nationality choices. */
+ * The modern picker exposes every nationality code in the game table. */
 static const uint8_t *career_nationalities(int32_t *count)
 {
     static uint8_t world[256];
@@ -5643,16 +5867,25 @@ static const uint8_t *career_nationalities(int32_t *count)
         *count = n;
         return world;
     }
-    static const uint8_t modNats[4] = { 153, 154, 155, 37 };
+    /* The modern world has 214 three-letter nationality codes (0..213) in
+     * _shortCountryNames. The previous manager picker only appended four
+     * codes to SWOS's original shortlist. Keep the familiar choices first,
+     * append the others once each, and finish with OTHER (0xFF).
+     * 214 choices plus OTHER fit the existing 256-byte menu buffer and the
+     * uint8_t nationality ordinal, without changing career save formats. */
+    enum { MODERN_NATIONALITY_COUNT = 214 };
+    uint8_t seen[256] = {0};
     int32_t w = 0;
-    for (int32_t i = 0; i < n; i++)
-        world[w++] = _nationalityOrdinalsArray[i];
-    for (int32_t k = 0; k < 4; k++) {
-        int32_t dup = 0;
-        for (int32_t i = 0; i < n; i++)
-            dup |= _nationalityOrdinalsArray[i] == modNats[k];
-        if (!dup)
-            world[w++] = modNats[k];
+    for (int32_t i = 0; i < n; ++i) {
+        uint8_t code = _nationalityOrdinalsArray[i];
+        if (code < MODERN_NATIONALITY_COUNT && !seen[code]) {
+            world[w++] = code;
+            seen[code] = 1;
+        }
+    }
+    for (unsigned code = 0; code < MODERN_NATIONALITY_COUNT; ++code) {
+        if (!seen[code])
+            world[w++] = (uint8_t)code;
     }
     world[w++] = 0xFF;
     *count = w;
@@ -5670,35 +5903,101 @@ extern void CheckSex(void);
 extern void SetPlayerCoachFieldColor(void);
 
 
-/* ================================================================
- * SetNationalityField  (SWOS2.s line 55866)
- *
- * Sets the nationality 3-char code in the career menu entry.
- * Entry 7 (offset $188/56) fg string pointer is the destination.
- * ================================================================ */
+/* Names indexed by the nationality byte, independently of TEAM file IDs. */
+static const char *const career_nationality_names[] = {
+    "ALBANIA", "AUSTRIA", "BELGIUM",
+    "BULGARIA", "CROATIA", "CYPRUS",
+    "CZECHIA", "DENMARK", "ENGLAND",
+    "ESTONIA", "FAROE ISLANDS", "FINLAND",
+    "FRANCE", "GERMANY", "GREECE",
+    "HUNGARY", "ICELAND", "ISRAEL",
+    "ITALY", "LATVIA", "LITHUANIA",
+    "LUXEMBOURG", "MALTA", "NETHERLANDS",
+    "NORTHERN IRELAND", "NORWAY", "POLAND",
+    "PORTUGAL", "ROMANIA", "RUSSIA",
+    "SAN MARINO", "SCOTLAND", "SLOVENIA",
+    "SWEDEN", "TURKIYE", "UKRAINE",
+    "WALES", "SERBIA", "BELARUS",
+    "SLOVAKIA", "SPAIN", "ARMENIA",
+    "BOSNIA AND HERZEGOVINA", "AZERBAIJAN", "GEORGIA",
+    "SWITZERLAND", "IRELAND", "NORTH MACEDONIA",
+    "TURKMENISTAN", "LIECHTENSTEIN", "MOLDOVA",
+    "COSTA RICA", "EL SALVADOR", "GUATEMALA",
+    "HONDURAS", "BAHAMAS", "MEXICO",
+    "PANAMA", "UNITED STATES", "BAHAMAS",
+    "NICARAGUA", "BERMUDA", "JAMAICA",
+    "TRINIDAD AND TOBAGO", "CANADA", "BARBADOS",
+    "EL SALVADOR", "ST VINCENT AND THE GRENADINES", "ARGENTINA",
+    "BOLIVIA", "BRAZIL", "CHILE",
+    "COLOMBIA", "ECUADOR", "PARAGUAY",
+    "SURINAME", "URUGUAY", "VENEZUELA",
+    "GUYANA", "PERU", "ALGERIA",
+    "SOUTH AFRICA", "BOTSWANA", "BURKINA FASO",
+    "BURUNDI", "LESOTHO", "DR CONGO",
+    "ZAMBIA", "GHANA", "SENEGAL",
+    "CA TE D'IVOIRE", "TUNISIA", "MALI",
+    "MADAGASCAR", "CAMEROON", "CHAD",
+    "UGANDA", "LIBERIA", "MOZAMBIQUE",
+    "KENYA", "SUDAN", "ESWATINI",
+    "ANGOLA", "TOGO", "ZIMBABWE",
+    "EGYPT", "TANZANIA", "NIGERIA",
+    "ETHIOPIA", "GABON", "SIERRA LEONE",
+    "BENIN", "CONGO", "GUINEA",
+    "SIERRA LEONE", "MOROCCO", "GAMBIA",
+    "MALAWI", "JAPAN", "TAIWAN",
+    "INDIA", "BANGLADESH", "BRUNEI",
+    "IRAQ", "JORDAN", "SRI LANKA",
+    "SYRIA", "SOUTH KOREA", "IRAN",
+    "VIETNAM", "MALAYSIA", "SAUDI ARABIA",
+    "YEMEN", "KUWAIT", "LAOS",
+    "NORTH KOREA", "OMAN", "PAKISTAN",
+    "PHILIPPINES", "CHINA", "SINGAPORE",
+    "MAURITIUS", "MYANMAR", "PAPUA NEW GUINEA",
+    "TAJIKISTAN", "UZBEKISTAN", "QATAR",
+    "UNITED ARAB EMIRATES", "AUSTRALIA", "NEW ZEALAND",
+    "FIJI", "SOLOMON ISLANDS", "CUSTOM",
+    "EAST GERMANY", "SOVIET UNION", "WEST GERMANY",
+    "MONTENEGRO", "KOSOVO", "ANDORRA",
+    "GIBRALTAR", "KAZAKHSTAN", "KYRGYZSTAN",
+    "BELIZE", "HAITI", "CURAAAO",
+    "ARUBA", "DOMINICAN REPUBLIC", "CUBA",
+    "PUERTO RICO", "GRENADA", "GUADELOUPE",
+    "MARTINIQUE", "FRENCH GUIANA", "ANTIGUA AND BARBUDA",
+    "ST KITTS AND NEVIS", "ST LUCIA", "MONTSERRAT",
+    "CAYMAN ISLANDS", "CABO VERDE", "GUINEA-BISSAU",
+    "EQUATORIAL GUINEA", "MAURITANIA", "NIGER",
+    "RWANDA", "COMOROS", "CENTRAL AFRICAN REPUBLIC",
+    "SOUTH SUDAN", "ERITREA", "SOMALIA",
+    "NAMIBIA", "LIBYA", "DJIBOUTI",
+    "SAO TOME AND PRINCIPE", "RAUNION", "MAYOTTE",
+    "LEBANON", "PALESTINE", "BAHRAIN",
+    "HONG KONG", "THAILAND", "INDONESIA",
+    "CAMBODIA", "AFGHANISTAN", "NEPAL",
+    "MACAO", "MONGOLIA", "MALDIVES",
+    "TIMOR-LESTE", "GUAM", "NEW CALEDONIA",
+    "FRENCH POLYNESIA", "VANUATU", "SAMOA",
+    "TONGA",
+};
+
 static void SetNationalityField(void)
 {
-    MenuEntry *e = &_menuEntries[0x188 / 56];
-    uint8_t *dest = (uint8_t *)e->fg;
+    MenuEntry *entry = &_menuEntries[7];
     uint8_t nat = _plNationality;
-
-    if (nat == 0xFF)
-    {
-        /* Unknown nationality — write "OTHER" */
-        StringCopy(_aOther, dest);
-        return;
+    const char *name = nat < sizeof career_nationality_names / sizeof career_nationality_names[0]
+        ? career_nationality_names[nat] : (const char *)_aOther;
+    if (World_Current() == WORLD_9697) {
+        switch (nat) {
+        case 6: name = "CZECH REPUBLIC"; break;
+        case 34: name = "TURKEY"; break;
+        case 37: name = "YUGOSLAVIA"; break;
+        case 47: name = "MACEDONIA"; break;
+        case 86: name = "ZAIRE"; break;
+        case 101: name = "SWAZILAND"; break;
+        case 178: name = "CAPE VERDE"; break;
+        }
     }
-
-    /* Copy 3-char country code from table */
-    {
-        uint16_t idx = (uint16_t)nat;
-        uint16_t off = idx * 3;
-        uint8_t *src = _shortCountryNames + off;
-        dest[0] = src[0];
-        dest[1] = src[1];
-        dest[2] = src[2];
-        dest[3] = 0;
-    }
+    entry->fg = (uintptr_t)name;
+    entry->dwWidth = 176;
 }
 
 
@@ -5827,6 +6126,10 @@ void CareerMenuFinish(void)
     _nationalityOrdinal = idx;
 
     SetNationalityField();
+#ifdef SWOS_SDL_BUILD
+    extern void CareerManagerAgeField(void);
+    CareerManagerAgeField();
+#endif
 }
 
 
@@ -5839,6 +6142,7 @@ void CareerMenuFinish(void)
 __attribute__((used, externally_visible))
 void CareerMenuInit(void)
 {
+    ManagerSetupAge = MANAGER_DEFAULT_AGE;
     SetDefaultNameAndSurname();
     CareerMenuFinish();
 }
@@ -5850,39 +6154,61 @@ void CareerMenuInit(void)
  * Menu callback for left/right on the nationality field.
  * Cycles through nationalities and redraws.
  * ================================================================ */
+static void StepCareerNationality(int direction)
+{
+    int32_t count;
+    const uint8_t *table = career_nationalities(&count);
+    if (count <= 0)
+        return;
+
+    const int32_t ordinal = (_nationalityOrdinal + direction + count) % count;
+    _nationalityOrdinal = (uint8_t)ordinal;
+    _plNationality = table[ordinal];
+    SetNationalityField();
+    CallDrawMenuItem(&_menuEntries[7]);
+}
+
+void CareerNationalityPrevious(void) { StepCareerNationality(-1); }
+void CareerNationalityNext(void) { StepCareerNationality(1); }
+
+#ifdef SWOS_SDL_BUILD
+void CareerManagerAgeField(void)
+{
+    static char label[4];
+    snprintf(label, sizeof label, "%u", ManagerSetupAge);
+    _menuEntries[15].fg = (uintptr_t)label;
+}
+
+static void step_manager_age(int direction)
+{
+    const int count = MANAGER_MAX_START_AGE - MANAGER_MIN_AGE + 1;
+    ManagerSetupAge = MANAGER_MIN_AGE +
+        ((int)ManagerSetupAge - MANAGER_MIN_AGE + direction + count) % count;
+    CareerManagerAgeField();
+    CallDrawMenuItem(&_menuEntries[15]);
+}
+
+void CareerManagerAgePrevious(void) { step_manager_age(-1); }
+void CareerManagerAgeNext(void) { step_manager_age(1); }
+
+void CareerManagerAgeInput(MenuEntry *entry)
+{
+    (void)entry;
+    if (_controlMask == 0x81 || _controlMask == 0x101)
+        CareerManagerAgeNext();
+    else if (_controlMask == 0x41 || _controlMask == 0x201)
+        CareerManagerAgePrevious();
+}
+#endif
+
 __attribute__((used, externally_visible))
 void ChangeNationality(MenuEntry *entry)
 {
-    uint16_t ctrl = _controlMask;
-    int32_t ord;
-    int32_t count;
-    const uint8_t *table = career_nationalities(&count);
-
-    /* Right or Down → increment */
-    if (ctrl == 0x81 || ctrl == 0x101)
-    {
-        ord = _nationalityOrdinal;
-        ord++;
-        if (ord >= count)
-            ord = 0;
-    }
-    /* Left or Up → decrement */
-    else if (ctrl == 0x41 || ctrl == 0x201)
-    {
-        ord = _nationalityOrdinal;
-        ord--;
-        if (ord < 0)
-            ord = count - 1;
-    }
-    else
-    {
-        return;
-    }
-
-    _nationalityOrdinal = (uint8_t)ord;
-    _plNationality = table[ord];
-    SetNationalityField();
-    CallDrawMenuItem(entry);
+    (void)entry;
+    if (_controlMask == 0x81 || _controlMask == 0x101)
+        CareerNationalityNext();
+    else if (_controlMask == 0x41 || _controlMask == 0x201)
+        CareerNationalityPrevious();
 }
 
 
@@ -6315,6 +6641,7 @@ __attribute__((used, externally_visible))
 void SetSquadMenuEntryStatusSprite(MenuEntry *entry, PlayerFile *playerFile, uint16_t flag)
 {
     PlayerFile *pf = &playerFile[2];
+    if (_gameType == GAME_TYPE_CAREER) flag = 0;
     uint16_t d1 = pf->positionAndFace & PF_FACE_MASK;
     d1 >>= 3; /* face index 0-3 */
     uint16_t d2, d3;
@@ -6692,21 +7019,99 @@ extern void BuildTransferPlayerMenuEntry(void *item, uint8_t *player,
  * Initializes view squad menu: shows/hides entries based on roster size,
  * sets title/team name, handles pre-selection. */
 __attribute__((used, externally_visible))
+#ifdef SWOS_SDL_BUILD
+static unsigned viewReserveOffset;
+static const ModernRoster *worldViewRoster;
+static size_t worldReserveCount;
+
+static size_t world_view_reserves(unsigned wanted)
+{
+    char projected[16][MODERN_ID_LEN] = {{0}};
+    for (unsigned slot = 0; slot < 16; ++slot)
+        ModernRuntime_PlayerIdentity(ModernWorld_Active(), (const TeamFileEx *)_squadTeamPtr,
+                                     slot, projected[slot]);
+    size_t count = 0;
+    for (size_t i = 0; i < worldViewRoster->count; ++i) {
+        unsigned slot = 0;
+        while (slot < 16 && strcmp(projected[slot], worldViewRoster->players[i].id))
+            ++slot;
+        if (slot == 16 && count++ == wanted)
+            return i;
+    }
+    return wanted == UINT_MAX ? count : worldViewRoster->count;
+}
+
+static unsigned viewSquadCount(void)
+{
+    if (worldViewRoster)
+        return 16 + worldReserveCount;
+    return _selTeamNumber == PACK_BE_U16(_squadTeamPtr->countryNumber, _squadTeamPtr->teamOrdinal)
+        ? _careerNumPlayers : 16;
+}
+
+int ViewSquadCanBrowseReserves(void)
+{
+    return _gameType == GAME_TYPE_CAREER && viewSquadCount() > 17;
+}
+
+int ViewSquadBrowseReserve(int direction)
+{
+    if (_gameType != GAME_TYPE_CAREER)
+        return 0;
+    if (ViewSquadCanBrowseReserves()) {
+        viewReserveOffset = PlayerProfile_CycleReserve(viewReserveOffset,
+                                                       viewSquadCount() - 16, direction);
+        DrawMenu();
+    }
+    return 1;
+}
+
+void ViewSquadPreviousReserve(void)
+{
+    ViewSquadBrowseReserve(-1);
+}
+#endif
+
 void ViewSquadInit(void)
 {
+#ifdef SWOS_SDL_BUILD
+    viewReserveOffset = 0;
+    worldReserveCount = worldViewRoster ? world_view_reserves(UINT_MAX) : 0;
+#endif
     uint16_t teamNum = _selTeamNumber;
+#ifdef SWOS_SDL_BUILD
+    const unsigned count = viewSquadCount();
+    if (worldViewRoster) teamNum = _selTeamNumber;
+#else
+    const unsigned count = _careerNumPlayers;
+#endif
     if (teamNum != 0xFFFF) {
-        if (teamNum == PACK_BE_U16(_squadTeamPtr->countryNumber, _squadTeamPtr->teamOrdinal)) {
-            if (_careerNumPlayers == 16) {
-                goto skipEntryShow;
-            }
+        if (count > 16) {
             _menuEntries[20].isInvisible = 0; /* 0x460/56 = 20 */
-            if (_careerNumPlayers > 17) {
+            if (count > 17) {
                 _menuEntries[21].isInvisible = 0; /* 0x498/56 = 21 */
+#ifdef SWOS_ANDROID_BUILD
+                extern uint8_t _currentMenu[];
+                const Menu *menu = (const Menu *)_currentMenu;
+                const int baseEntries = menu->numEntries -
+                    (PlayerProfile_Menu(menu) ? PLAYER_PROFILE_HEADS + 1 : 0);
+                if (baseEntries == PORTRAIT_VIEW_EXTRA_FIRST + PORTRAIT_VIEW_EXTRA_ROWS) {
+                    const unsigned extra = count - 17;
+                    for (unsigned i = 0; i < extra && i < PORTRAIT_VIEW_EXTRA_ROWS; i++) {
+                        const unsigned ordinal = PORTRAIT_VIEW_EXTRA_FIRST + i;
+                        MenuEntry *row = &_menuEntries[ordinal];
+                        *row = _menuEntries[19];
+                        row->ordinal = ordinal;
+                        row->upEntry = i ? ordinal - 1 : 20;
+                        row->downEntry = i + 1 < extra && i + 1 < PORTRAIT_VIEW_EXTRA_ROWS ?
+                            ordinal + 1 : 2;
+                    }
+                    _menuEntries[20].downEntry = PORTRAIT_VIEW_EXTRA_FIRST;
+                }
+#endif
             }
         }
     }
-skipEntryShow:
 
     _menuEntries[0].fg = _viewSquadTitle;
     _menuEntries[1].fg = (uintptr_t)_squadTeamPtr->teamName;
@@ -6728,19 +7133,44 @@ skipEntryShow:
     }
 }
 
+static unsigned viewSquadRow(const MenuEntry *entry)
+{
+    unsigned row = entry->ordinal - 4u;
+#ifdef SWOS_ANDROID_BUILD
+    if (entry->ordinal >= PORTRAIT_VIEW_EXTRA_FIRST)
+        row = 17 + entry->ordinal - PORTRAIT_VIEW_EXTRA_FIRST;
+#endif
+#ifdef SWOS_SDL_BUILD
+    if (row >= 16 && ViewSquadCanBrowseReserves())
+        row = 16 + (row - 16 + viewReserveOffset) % (viewSquadCount() - 16);
+#endif
+    return row;
+}
+
 /* ViewSquadCommon (Chunk 163)
  * a5 = current menu entry. Computes selected player/team, exits menu. */
 __attribute__((used, externally_visible))
 void ViewSquadCommon(void *entryPtr)
 {
     MenuEntry *a5 = (MenuEntry *)entryPtr;
-    MenuEntry *entry4 = &_menuEntries[4]; /* 0xE0/56 = 4 */
-    uint16_t relIdx = a5->ordinal - entry4->ordinal;
+    uint16_t relIdx = viewSquadRow(a5);
     _viewSquadSelectedTeam = relIdx;
 
     uint16_t outSlot, outPlayerIndex;
     GetPlayerInfoBreakPosition((TeamFileEx *)_squadTeamPtr, relIdx,
                                  &outSlot, &outPlayerIndex);
+    extern uint8_t _aPutPlayerOnTra[];
+    if (_viewSquadTitle == (uintptr_t)_aPutPlayerOnTra) {
+        if (outPlayerIndex < 32 && !(_viewSquadMaskLo & (UINT32_C(1) << outPlayerIndex))) {
+            const uint32_t bit = UINT32_C(1) << outPlayerIndex;
+            if (Career_ToggleTransferListing(outPlayerIndex))
+                _viewSquadMaskHi |= bit;
+            else
+                _viewSquadMaskHi &= ~bit;
+            DrawMenu();
+        }
+        return;
+    }
     _viewSquadSelectedPlayer = outPlayerIndex;
     SetExitMenuFlag();
 }
@@ -6752,17 +7182,33 @@ __attribute__((used, externally_visible))
 void ViewSquadAfterDrawCommon(void *entryPtr)
 {
     MenuEntry *a5 = (MenuEntry *)entryPtr;
-    MenuEntry *entry4 = &_menuEntries[4]; /* 0xE0/56 = 4 */
-    uint16_t d6 = a5->ordinal - entry4->ordinal;
+    uint16_t d6 = viewSquadRow(a5);
     uint16_t d1 = d6;
     d6++;
 
     /* Special case: slot 16 (entry index 16 relative) → set d6 = 0xFFFF */
-    if (d1 == 0x10)
+    if (a5->ordinal == 20)
         d6 = 0xFFFF;
 
     uint16_t outSlot, outPlayerIndex;
-    uint8_t *player = GetPlayerInfoBreakPosition(
+    uint8_t *player;
+#ifdef SWOS_SDL_BUILD
+    uint8_t reserve[sizeof(TeamFile) + sizeof(PlayerFile)];
+    const ModernRosterPlayer *reservePlayer = NULL;
+    if (worldViewRoster && d1 >= 16) {
+        /* Reserves outside the match projection have no physical TEAM slot. */
+        size_t index = world_view_reserves(d1 - 16);
+        if (index < worldViewRoster->count)
+            reservePlayer = &worldViewRoster->players[index];
+        if (!reservePlayer)
+            return;
+        memcpy(reserve, &worldViewRoster->header, sizeof(TeamFile));
+        memcpy(reserve + sizeof(TeamFile), &reservePlayer->swos, sizeof(PlayerFile));
+        player = reserve;
+        outPlayerIndex = 0;
+    } else
+#endif
+    player = GetPlayerInfoBreakPosition(
         (TeamFileEx *)_squadTeamPtr, d1, &outSlot, &outPlayerIndex);
 
     /* ASM: GetPlayerInfoBreakPosition overwrites d1 with the file index.
@@ -6800,7 +7246,18 @@ void ViewSquadAfterDrawCommon(void *entryPtr)
     }
     BuildTransferPlayerMenuEntry(&_menuEntries[23], player, yCoord,
                                    (int16_t)d6, style, 0);
+#ifdef SWOS_SDL_BUILD
+    if (reservePlayer)
+        PlayerProfile_RosterRow(worldViewRoster, reservePlayer - worldViewRoster->players,
+                                &_menuEntries[25], a5);
+    else
+        PlayerProfile_Row((const TeamFileEx *)(player - outPlayerIndex * sizeof(PlayerFile)),
+                      outPlayerIndex, &_menuEntries[25], a5);
+#endif
     DrawMultipleItems(12, &_menuEntries[23]);
+#ifdef SWOS_SDL_BUILD
+    PlayerProfile_Row(NULL, 0, NULL, NULL);
+#endif
 }
 
 /* ================================================================
@@ -7376,6 +7833,9 @@ extern void Career_RemoveInternationalPlayersByMask(uint32_t removeMask);
 __attribute__((used, externally_visible))
 void SelectNationalTeamInit(void)
 {
+#ifdef SWOS_SDL_BUILD
+    nationalReserveOffset = 0;
+#endif
     _careerIntlPlayersRemoveMask = 0;
     _careerNationalTeamHasPendingAddPlayer = 0;
     if (_careerNumPlayers < nationalSquadMinimum()) {
@@ -7614,6 +8074,10 @@ void SelectNationalTeamCommon(void *entryPtr)
     MenuEntry *a5 = (MenuEntry *)entryPtr;
     /* Get player index from current entry's ordinal relative to entry 8 */
     uint16_t d1 = a5->ordinal - _menuEntries[8].ordinal;
+#ifdef SWOS_SDL_BUILD
+    if (d1 == 16 && NationalSquadCanBrowseReserves())
+        d1 += nationalReserveOffset;
+#endif
 
     uint16_t slot, fileIdx;
     uint8_t *careerPlayer = GetPlayerInfoBreakPosition(
@@ -7708,8 +8172,13 @@ void SelectNationalTeamAfterDrawCommon(void *entryPtr)
         uint16_t d1 = relIdx;
 
         /* Entry for last slot (ordinal delta == 16) gets d6 = -1 */
-        if (d1 == 16)
+        if (d1 == 16) {
             d6 = -1;
+#ifdef SWOS_SDL_BUILD
+            if (NationalSquadCanBrowseReserves())
+                d1 += nationalReserveOffset;
+#endif
+        }
 
         uint16_t slot, fileIdx;
         uint8_t *careerPlayer = GetPlayerInfoBreakPosition(
@@ -7720,6 +8189,10 @@ void SelectNationalTeamAfterDrawCommon(void *entryPtr)
             TransferRow_Identity(_selTeamNumber, fileIdx, (int16_t)relIdx);
         }
         a6_player = careerPlayer;
+#ifdef SWOS_SDL_BUILD
+        PlayerProfile_Row((const TeamFileEx *)(careerPlayer - fileIdx * sizeof(PlayerFile)),
+                          fileIdx, &_menuEntries[29], a5);
+#endif
 
         /* Default color based on position type */
         d5 = 0;
@@ -7800,6 +8273,9 @@ void SelectNationalTeamAfterDrawCommon(void *entryPtr)
     _menuEntries[37].isInvisible = 1;
 
     DrawMultipleItems(12, &_menuEntries[27]);
+#ifdef SWOS_SDL_BUILD
+    PlayerProfile_Row(NULL, 0, NULL, NULL);
+#endif
 }
 
 /* ---- Chunk 217: SelectAndShowSquadToView + StatsViewSquads + SquadMenu ---- */
@@ -7812,9 +8288,23 @@ extern DIYCompetitionEx _diyCompetitionStart;
  * Common helper: sets up squad menu state and shows it.
  * teamPtr = pointer to team file, rowMode = squad display mode.
  * ================================================================ */
+#ifdef SWOS_SDL_BUILD
+unsigned CareerWorldSquadView;
+#endif
+
 static void ShowSquadMenuForTeam(uint8_t *teamPtr, uint16_t rowMode)
 {
 #ifdef SWOS_SDL_BUILD
+    if (CareerWorldSquadView && _gameType == GAME_TYPE_CAREER) {
+        TeamFile *team = (TeamFile *)teamPtr;
+        if (ModernRuntime_Enabled() && BE_READ_U16(teamPtr) != _selTeamNumber)
+            worldViewRoster = ModernRuntime_Roster(ModernWorld_Active(), team->countryNumber, team->teamOrdinal);
+        PlayerProfile_WorldSquad(1);
+        ShowSquad(team, (uint8_t *)"VIEW SQUAD", 0, 0, 1, 0xFFFF);
+        PlayerProfile_WorldSquad(0);
+        worldViewRoster = NULL;
+        return;
+    }
     /* R7b: use the ORIGINAL SWOS squad menu and its existing extra-player
      * continuation arrow. The 32-record career buffer already supports it. */
     int modernExpanded = 0;
@@ -7980,6 +8470,28 @@ void SquadMenu(void)
         SelectAndShowSquadToView(decoded, numT, rowMode);
     }
 }
+
+#ifdef SWOS_ANDROID_BUILD
+void ContestPortrait_DrawFixtures(void)
+{
+    extern void CareerGameListCommon(MenuEntry *);
+    MenuEntry panel = _menuEntries[18];
+    PortraitOverrides_Apply(&panel);
+    if (panel.isInvisible || panel.dwHeight <= 4)
+        return;
+    const uint16_t oldY = _gameListY, oldHeight = _contestEntryHeight;
+    _gameListY = panel.y + 2;
+    _contestEntryHeight = panel.dwHeight - 4;
+    for (int i = 0; i < PORTRAIT_CONTEST_ROWS; i++) {
+        MenuEntry row = {.ordinal = (uint16_t)(_menuEntries[19].ordinal + i), .x = panel.x};
+        CareerGameListCommon(&row);
+        if (_cglmVar3)
+            break;
+    }
+    _gameListY = oldY;
+    _contestEntryHeight = oldHeight;
+}
+#endif
 
 /* ===== CareerGameListCommon (SWOS2.s line 49351) =====
  * beforeDraw callback for career game list menu entries.
@@ -8169,7 +8681,11 @@ static void Career_SynchroniseGroupFixturePreviews(void)
 
 /* Each row's fitted competition name, when it needed one (cal_label.c): the 14 rows of
  * _gameListArray. */
+#ifdef SWOS_ANDROID_BUILD
+static uint8_t s_calLabel[PORTRAIT_CONTEST_ROWS][32];
+#else
 static uint8_t s_calLabel[14][32];
+#endif
 
 __attribute__((used, externally_visible))
 void CareerGameListCommon(MenuEntry *item)
@@ -8186,9 +8702,28 @@ void CareerGameListCommon(MenuEntry *item)
     }
 
     uint16_t d2 = _columnMarker;
+#ifdef SWOS_ANDROID_BUILD
+    int fixtureShift = 0;
+    int fixtureHeight = 0;
+    int fixtureVisible = 1;
+    if (g_portraitMenuTarget) {
+        MenuEntry row = {.ordinal = item->ordinal, .x = 24, .y = d2};
+        if (d0 < 14)
+            PortraitOverrides_Apply(&row);
+        fixtureShift = (int)item->x - 24 + (int)row.x - 24;
+        fixtureHeight = row.dwHeight;
+        fixtureVisible = !row.isInvisible;
+        d2 = row.y;
+    }
+#endif
 
     if (_cglmVar3 != 0)
         goto hideAll;
+#ifdef SWOS_ANDROID_BUILD
+    /* A result or cup heading can occupy a second compact text line. */
+    if (g_portraitMenuTarget && d2 + 16 > _gameListY + _contestEntryHeight)
+        goto hideAll;
+#endif
 
     uint16_t d4 = 0;
     uint16_t d3 = 0;
@@ -8678,13 +9213,29 @@ calcColumnMarker:
         d4 += 4;
     }
 skipExtraPad:
+#ifdef SWOS_ANDROID_BUILD
+    if (g_portraitMenuTarget) {
+        _columnMarker = d2;
+        if (fixtureHeight)
+            d4 = fixtureHeight;
+    }
+#endif
     _columnMarker += d4;
 
     /* Draw the entries */
+#ifdef SWOS_ANDROID_BUILD
+    if (!fixtureVisible)
+        return;
+    const int previousShift = fixtureShift ? PortraitOverrides_RowShift(fixtureShift) : 0;
+#endif
     if (a4 == a6) {
         /* No game — draw all 11 entries at once */
         MenuEntry *drawStart = &_menuEntries[33];
         DrawMultipleItems(11, drawStart);
+#ifdef SWOS_ANDROID_BUILD
+        if (fixtureShift)
+            PortraitOverrides_RowShift(previousShift);
+#endif
         return;
     }
 
@@ -8694,6 +9245,10 @@ skipExtraPad:
         DrawMenuItem(first);
         MenuEntry *rest = &_menuEntries[36]; /* entry 36 = menuEntries + 0x7E0/0x38 */
         DrawMultipleItems(8, rest);
+#ifdef SWOS_ANDROID_BUILD
+        if (fixtureShift)
+            PortraitOverrides_RowShift(previousShift);
+#endif
         return;
     }
 

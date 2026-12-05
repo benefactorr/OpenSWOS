@@ -1,5 +1,6 @@
 #include "modern_reserve_purchase.h"
 #include "modern_career_runtime.h"
+#include "player_profile.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,10 @@ int ModernPurchase_Transfer(ModernWorld *world,
     /* Money only moves after the identity-preserving roster transaction. */
     *bank_balance+=is_sale?fee:-fee;
     *accounting_total+=fee;
+#ifdef SWOS_SDL_BUILD
+    if (world == ModernWorld_Active())
+        PlayerHistory_ModernFee(player_id, buyer_id, (unsigned)fee);
+#endif
     return 1;
 }
 
@@ -140,6 +145,17 @@ int ModernPurchase_Exchange(ModernWorld *world, ModernRoster *seller, ModernRost
         *buyer = staged_buyer;
         *balance -= fee;
         *purchases += fee;
+#ifdef SWOS_SDL_BUILD
+        if (world == ModernWorld_Active()) {
+            for (size_t i = 0; i < wanted_count; ++i)
+                PlayerHistory_ModernMove(&incoming[i], seller, buyer);
+            for (size_t i = 0; i < offered_count; ++i)
+                PlayerHistory_ModernMove(&outgoing[i], buyer, seller);
+            /* A cash supplement is attributable only in a one-player purchase. */
+            if (wanted_count == 1 && !offered_count && fee)
+                PlayerHistory_ModernFee(incoming[0].id, buyer->club_id, (unsigned)fee);
+        }
+#endif
     } else {
         free(staged_seller.players);
         free(staged_buyer.players);

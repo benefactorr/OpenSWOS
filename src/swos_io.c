@@ -414,19 +414,17 @@ void swos_save_dir_init(void)
     char user[512];
 
 # if defined(SWOS_ANDROID_BUILD)
-    /* Android: the app's own folder on shared storage, Android/data/<app id>/files -- a PC
-     * reaches it over USB, so it is where the player copies the assets folder OpenSWOS Setup
-     * made (docs/MOBILE.md), and finds SWOS.ini, SWOS.log and save/. No permission is needed
-     * for an app's own folder. Without shared storage (none mounted): the internal one. */
-    const char *base = SDL_AndroidGetExternalStoragePath();
-    if (!base || !*base)
-        base = SDL_AndroidGetInternalStoragePath();
+    /* Keep settings and both worlds' saves in stable app storage even when
+     * shared storage is unavailable. APK assets unpack to its game/ sibling. */
+    const char *base = SDL_AndroidGetInternalStoragePath();
     if (!base || !*base) {
         fprintf(stderr, "[settings] no storage for the app (%s) -- SWOS.ini and saves fall back "
                         "to the CWD\n", SDL_GetError());
         return;
     }
     snprintf(user, sizeof user, "%s", base);
+    extern void Mobile_MigrateLegacySaves(void);
+    Mobile_MigrateLegacySaves();
 # elif defined(SWOS_IOS_BUILD)
     /* iOS: the app's Documents, which the Files app shows (UIFileSharingEnabled): the player
      * copies the assets folder OpenSWOS Setup made into it (docs/MOBILE.md), and finds SWOS.ini,
@@ -607,21 +605,29 @@ static void resolve_save_path(const uint8_t *name, char *out, uint32_t out_sz)
     snprintf(out, out_sz, "%s/%s", swos_save_dir(), src);
 }
 
-static int load_alloc_path(const char *path, uint8_t **out_buf, uint32_t *out_size)
+static int load_alloc_path(const char *path, uint32_t max_size,
+                           uint8_t **out_buf, uint32_t *out_size,
+                           void (*trace)(const char *, ...))
 {
     FILE *f = fopen(path, "rb");
+    if (trace) trace("file open result=%s errno=%d", f ? "ok" : "failed", f ? 0 : errno);
     if (!f) return 1;
 
-    fseek(f, 0, SEEK_END);
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 1; }
     long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n <= 0) { fclose(f); return 1; }
+    if (trace) trace("actual file size=%ld maximum=%u", n, max_size);
+    if (n <= 0 || (uint64_t)n > max_size || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return 1;
+    }
 
     uint8_t *buf = (uint8_t *)swos_io_alloc((uint32_t)n + 1u);
     if (!buf) { fclose(f); return 1; }
     size_t got = fread(buf, 1, (size_t)n, f);
+    const int complete = got == (size_t)n && fgetc(f) == EOF && !ferror(f);
     fclose(f);
-    if (got != (size_t)n) { swos_io_free(buf); return 1; }
+    if (trace) trace("bytes read=%zu complete=%d", got, complete);
+    if (!complete) { swos_io_free(buf); return 1; }
     buf[n] = '\0';
 
     *out_buf = buf;
@@ -631,15 +637,36 @@ static int load_alloc_path(const char *path, uint8_t **out_buf, uint32_t *out_si
 
 int swos_io_load_alloc(const uint8_t *name, uint8_t **out_buf, uint32_t *out_size)
 {
-    char path[1280];   /* s_save_dir (up to 1023) + "/" + filename */
+    return swos_io_load_alloc_bounded(name, UINT32_MAX - 1, out_buf, out_size);
+}
+
+int swos_io_load_alloc_bounded(const uint8_t *name, uint32_t max_size,
+                               uint8_t **out_buf, uint32_t *out_size)
+{
+    return swos_io_load_save_traced(name, max_size, out_buf, out_size, NULL);
+}
+
+int swos_io_load_save_traced(const uint8_t *name, uint32_t max_size,
+                              uint8_t **out_buf, uint32_t *out_size,
+                              void (*trace)(const char *, ...))
+{
+    if (!out_buf || !out_size)
+        return 1;
+    *out_buf = NULL;
+    *out_size = 0;
+    if (!name || !*name || max_size == UINT32_MAX)
+        return 1;
+    char path[1280];
     resolve_save_path(name, path, sizeof(path));
-    return load_alloc_path(path, out_buf, out_size);
+    if (trace) trace("resolved file path=%s", path);
+    return load_alloc_path(path, max_size, out_buf, out_size, trace);
 }
 
 int swos_io_load_data_alloc(const char *name, uint8_t **out_buf, uint32_t *out_size)
 {
     char path[1280];
-    return load_alloc_path(swos_data_path(name, path, sizeof(path)), out_buf, out_size);
+    return load_alloc_path(swos_data_path(name, path, sizeof(path)), UINT32_MAX - 1,
+                           out_buf, out_size, NULL);
 }
 
 int swos_io_save(const uint8_t *name, const uint8_t *buf, uint32_t size)

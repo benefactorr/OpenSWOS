@@ -8,6 +8,7 @@
 #include "file_io.h"
 #ifdef SWOS_SDL_BUILD
 #include "diy_import_dos.h"
+#include "swos_io.h"
 #endif
 #include "display.h"
 #include "menus.h"
@@ -20,6 +21,11 @@
 
 #ifdef SWOS_SDL_BUILD
 #include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+#ifdef SWOS_ANDROID_BUILD
+#include <android/log.h>
+#endif
 #endif
 
 /* Stable scratch buffer for RNC decompression staging. The compressed file is
@@ -50,7 +56,7 @@ extern uint16_t _hilTeam1Goals;
 extern uint16_t _hilTeam2Goals;
 extern uint16_t _hilPitchNumber;
 extern uint16_t _hilMaxSubstitutes;
-extern uint8_t _editTacticsCurrentTactics[370]; /* TeamTactics — must match edit_tactics.c */
+extern TeamTactics _editTacticsCurrentTactics; /* TeamTactics — must match edit_tactics.c */
 extern uint8_t _hilFileBuffer[];
 
 /* Error strings (all in SWOS2.s data section) */
@@ -83,7 +89,7 @@ extern uint16_t _menuMusic;
 /* File selection dialog globals */
 extern uintptr_t _extension;
 extern uintptr_t _menuTitle;
-extern uint8_t _inputSaveFilename[];
+extern uint8_t _inputSaveFilename[13];
 extern uint16_t _numberOfFiles;
 extern uint16_t _totalNumberOfFiles;
 extern uint16_t _numMatchedFiles;
@@ -92,7 +98,7 @@ extern void *_foundFilesPtrTable[];
 extern uint32_t _extensionsBuffer[];
 extern uint16_t _savingFile;
 extern uint8_t _selectFilesMenu[];
-extern uint8_t _selectedFilename[];
+extern uint8_t _selectedFilename[13];
 extern uint16_t _selFilesColumn1NumItems;
 extern uint16_t _selFilesColumn2NumItems;
 extern uint16_t _selFilesColumn3NumItems;
@@ -453,6 +459,7 @@ int16_t LoadCareerFile(uint8_t *filename)
             ModernRuntime_ExpandCareerSquad(world, &_careerTeam);
     }
 #endif
+    SaveJson_RestoreTransferList();
     CycleMenuMusic();
     return 0;
 }
@@ -746,15 +753,98 @@ int16_t FindFilesExtensionPresent(uint8_t *ext)
  *   in:  a0 = filename
  *   out: d0 = 0 (success) or 1 (error), Z flag reflects d0
  * ================================================================ */
+#ifdef SWOS_SDL_BUILD
+void TacticLoad_Log(const char *format, ...)
+{
+    char message[1536];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof message, format, args);
+    va_end(args);
+    for (char *p = message; *p; ++p)
+        if ((unsigned char)*p < 32 || *p == 127) *p = '?';
+#ifdef SWOS_ANDROID_BUILD
+    __android_log_write(ANDROID_LOG_INFO, "SWOSTactics", message);
+    char path[1152];
+    snprintf(path, sizeof path, "%s/tactic-load.log", swos_user_dir());
+    FILE *log = fopen(path, "ab");
+    if (log) {
+        fprintf(log, "%s\n", message);
+        fclose(log);
+    }
+#else
+    fprintf(stderr, "[tactics] %s\n", message);
+    fflush(stderr);
+#endif
+}
+
+_Static_assert(sizeof(TeamTactics) == TACTICS_SIZE &&
+               offsetof(TeamTactics, positions) == 9 &&
+               offsetof(TeamTactics, pairIds) == 359 &&
+               offsetof(TeamTactics, ballOutOfPlayTactics) == 369,
+               "SWOS tactic disk layout changed");
+
+int DecodeTacticsFile(const uint8_t *data, uint32_t size, TeamTactics *tactic)
+{
+    TacticLoad_Log("decode actual=%u expected raw=%zu maximum=%d destination=%s",
+                   size, sizeof *tactic, MAX_TACTIC_FILE_SIZE, tactic ? "valid" : "null");
+    if (!data || !tactic || !size || size > MAX_TACTIC_FILE_SIZE)
+        return 0;
+    TeamTactics parsed;
+    int json = SaveJson_BufferIsJson(data, size);
+    TacticLoad_Log("parse start format=%s", json ? "JSON" : "legacy");
+    if (json) {
+        if (SaveJson_DecodeTactics(data, (int)size, (uint8_t *)&parsed, sizeof parsed))
+            return 0;
+    } else {
+        if (size != sizeof *tactic)
+            return 0;
+        memcpy(&parsed, data, sizeof parsed);
+    }
+    if (!memchr(parsed.name, 0, sizeof parsed.name) || parsed.ballOutOfPlayTactics >= 18)
+        return 0;
+    for (size_t i = 0; i < sizeof parsed.pairIds; ++i)
+        if (parsed.pairIds[i] >= 16 && parsed.pairIds[i] != UINT8_MAX)
+            return 0;
+    *tactic = parsed;
+    TacticLoad_Log("parse complete");
+    return 1;
+}
+
+/* 0 success, 1 unreadable, 2 invalid format. The destination stays intact on error. */
+int LoadTacticsData(const uint8_t *filename, TeamTactics *tactic)
+{
+    TacticLoad_Log("saved tactic filename=%.12s expected raw=%d",
+                   filename ? (const char *)filename : "(null)", TACTICS_SIZE);
+    if (!filename || !*filename || strnlen((const char *)filename, sizeof _selectedFilename) >= sizeof _selectedFilename ||
+        strpbrk((const char *)filename, "/\\:") || !tactic)
+        return 1;
+    uint8_t *bytes = NULL;
+    uint32_t size = 0;
+    if (swos_io_load_save_traced(filename, MAX_TACTIC_FILE_SIZE, &bytes, &size, TacticLoad_Log))
+        return 1;
+    const int valid = DecodeTacticsFile(bytes, size, tactic);
+    swos_io_free(bytes);
+    TacticLoad_Log("format validation=%s", valid ? "ok" : "rejected");
+    return valid ? 0 : 2;
+}
+#endif
+
 __attribute__((used, externally_visible, optimize("no-tree-loop-distribute-patterns")))
 int16_t ReadTacticsFile(uint8_t *filename)
 {
+#ifdef SWOS_SDL_BUILD
+    int result = LoadTacticsData(filename, &_editTacticsCurrentTactics);
+    if (result)
+        ShowErrorMenu((uint8_t *)(result == 1 ? "CANNOT READ TACTICS FILE" : "NOT A TACTICS FILE"));
+    return result != 0;
+#else
     int16_t result;
     int16_t i;
 
     /* JSON path: parse directly from disk into editTacticsCurrentTactics. */
     if (SaveJson_FileIsJson(filename) == 1) {
-        int16_t jr = SaveJson_LoadTactics(filename, _editTacticsCurrentTactics,
+        int16_t jr = SaveJson_LoadTactics(filename, (uint8_t *)&_editTacticsCurrentTactics,
                                           TACTICS_SIZE);
         if (jr != 0) {
             ShowErrorMenu(_aFileSavedByDif);
@@ -772,7 +862,7 @@ int16_t ReadTacticsFile(uint8_t *filename)
 
     {
         uint8_t *src = (uint8_t *)_frontbufferBasePtr;
-        uint8_t *dst = _editTacticsCurrentTactics;
+        uint8_t *dst = (uint8_t *)&_editTacticsCurrentTactics;
         for (i = TACTICS_SIZE - 1; i >= 0; i--) {
             *dst++ = *src++;
         }
@@ -780,6 +870,7 @@ int16_t ReadTacticsFile(uint8_t *filename)
 
     BlitterCopyOverlayToScreen();
     return 0;
+#endif
 }
 
 /* ================================================================
@@ -1156,7 +1247,13 @@ int16_t SelectFileToSaveDialog(uint32_t filterExt, uint8_t *defaultFilename,
 
     _extension = filterExt;
     _menuTitle = (uintptr_t)menuTitleStr;
-    StringCopy(defaultFilename, _inputSaveFilename);
+    _selectedFilename[0] = 0;
+    size_t length = 0;
+    while (length < sizeof _inputSaveFilename - 1 && defaultFilename[length]) {
+        _inputSaveFilename[length] = defaultFilename[length];
+        ++length;
+    }
+    _inputSaveFilename[length] = 0;
 
     result = FindFilesExtensionPresent((uint8_t *)0);
     if (result != 0) {
@@ -1246,9 +1343,16 @@ int16_t GetFilenameAndExtension(uint32_t preferredExt, uint8_t *defaultFilename,
 
     _extension = preferredExt;
     _menuTitle = (uintptr_t)menuTitleStr;
-    StringCopy(defaultFilename, _inputSaveFilename);
-
+    _selectedFilename[0] = 0;
+    /* Load dialogs have no editable filename. Their default may be a long title. */
+    (void)defaultFilename;
+    _inputSaveFilename[0] = 0;
+#ifdef SWOS_SDL_BUILD
+    if (tacticsDialog) TacticLoad_Log("resolved tactic directory=%s", swos_save_dir());
+    result = FindFilesExtensionPresent(tacticsDialog ? (uint8_t *)".TAC" : NULL);
+#else
     result = FindFilesExtensionPresent((uint8_t *)0);
+#endif
     if (result != 0) {
         ShowFsErrorByCode((uint16_t)result);
         return 1;
@@ -1310,6 +1414,11 @@ int16_t GetFilenameAndExtension(uint32_t preferredExt, uint8_t *defaultFilename,
     }
 
     _savingFile = 0;
+#ifdef SWOS_SDL_BUILD
+    if (tacticsDialog)
+        TacticLoad_Log("files discovered=%u selectable tactics=%u", (unsigned)_numberOfFiles,
+                       _numMatchedFiles);
+#endif
     ShowMenu(_selectFilesMenu);
 
     if (_selectedFilename[0] != 0)
@@ -1326,6 +1435,10 @@ extern uint8_t *StringCopy(const uint8_t *src, uint8_t *dst);
 /* Copy filename to selectedFilename, extract 3-char extension into packed uint32_t,
    and signal menu exit. Extension is packed as: '.', c1, c2, c3 (big-endian). */
 static void CopyFilenameExtensionAndSetExitMenuFlag(uint8_t *filename) {
+    size_t length = 0;
+    while (length < sizeof _selectedFilename && filename[length]) ++length;
+    if (length == sizeof _selectedFilename)
+        return;
     StringCopy(filename, _selectedFilename);
     /* The last extension, not the first dot: guard missing extensions. */
     uint32_t ext = terminalFileExtension(_selectedFilename);
@@ -1350,7 +1463,12 @@ void SelectFilenameToSaveAndExit(void) {
    an LE host (e.g. "RAC." appended after the user's "TEST"). */
 __attribute__((used, externally_visible))
 void AddExtension(uint8_t *filename) {
-    uint8_t *p = StringCopy(filename, _selectedFilename);
+    size_t length = 0;
+    while (length < sizeof _selectedFilename - 5 && filename[length]) {
+        _selectedFilename[length] = filename[length];
+        ++length;
+    }
+    uint8_t *p = _selectedFilename + length;
     *p++ = (uint8_t)(_extension >> 24); /* '.' */
     *p++ = (uint8_t)(_extension >> 16);
     *p++ = (uint8_t)(_extension >> 8);
@@ -1359,22 +1477,33 @@ void AddExtension(uint8_t *filename) {
     SetExitMenuFlag();
 }
 
+static int SelectFilesEntryIndex(const MenuEntry *entry)
+{
+    if (!entry || entry->ordinal < 1 || entry->ordinal > 45)
+        return -1;
+    const unsigned index = entry->ordinal - 1;
+    const unsigned column = index / 15;
+    const unsigned row = index % 15;
+    const unsigned counts[] = { _selFilesColumn1NumItems, _selFilesColumn2NumItems,
+                                _selFilesColumn3NumItems };
+    if (row >= counts[column])
+        return -1;
+    unsigned slot = row;
+    if (column >= 1) slot += counts[0];
+    if (column == 2) slot += counts[1];
+    return slot < 45 && slot < _numMatchedFiles ? (int)slot : -1;
+}
+
 /* Menu onSelect callback: compute file index from entry ordinal (3-column layout)
    and select that file. */
 __attribute__((used, externally_visible))
 void SelFilesOnSelectCommon(MenuEntry *entry) {
-    uint16_t idx = entry->ordinal;
-    idx -= 1;
-    if (idx >= 30) {
-        idx -= 15;
-        idx += _selFilesColumn2NumItems;
-    }
-    if (idx >= 15) {
-        idx -= 15;
-        idx += _selFilesColumn1NumItems;
-    }
-    uint8_t *filename = (uint8_t *)_foundFilesPtrTable[idx];
-    CopyFilenameExtensionAndSetExitMenuFlag(filename);
+    int idx = SelectFilesEntryIndex(entry);
+    if (idx < 0)
+        return;
+    uint8_t *filename = _foundFilesPtrTable[idx];
+    if (filename)
+        CopyFilenameExtensionAndSetExitMenuFlag(filename);
 }
 
 /* Reposition file list menu entries: find max column height, center vertically,
@@ -1424,16 +1553,9 @@ void RepositionSelectFileEntries(void) {
 
 __attribute__((used, externally_visible))
 void SelFilesDrawItemDescription(MenuEntry *entry) {
-    uint16_t idx = entry->ordinal;
-    idx -= 1;
-    if (idx >= 30) {
-        idx -= 15;
-        idx += _selFilesColumn2NumItems;
-    }
-    if (idx >= 15) {
-        idx -= 15;
-        idx += _selFilesColumn1NumItems;
-    }
+    int idx = SelectFilesEntryIndex(entry);
+    if (idx < 0)
+        return;
 
     uint32_t ext = _extensionsBuffer[idx];
     MenuEntry *descEntry = &_menuEntries[46];

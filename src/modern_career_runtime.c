@@ -46,13 +46,27 @@ void ModernRuntime_ProjectOpponent(ModernWorld *world, TeamFileEx *team)
 {
     ModernRoster *roster = roster_for(world, team);
     size_t slots[MODERN_MATCH_PLAYERS];
-    if (!roster || team == &_careerTeam || !ModernCareer_SelectAI16(roster, slots)) return;
-    for (size_t i = 0; i < MODERN_MATCH_PLAYERS; ++i)
-        team->players[i] = roster->players[slots[i]].swos;
+    TeamFileEx projection;
+    ModernMatchSelection selection;
+    if (!roster || team == &_careerTeam ||
+        PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal) == _selTeamNumber ||
+        !ModernCareer_SelectAI16ForTactics(roster, team->team.tactics, PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal), slots) ||
+        !ModernCareer_BeginMatch(roster, slots, &projection, &selection))
+        return;
+    memcpy(team->players, projection.players, sizeof team->players);
     for (size_t i = 0; i < MODERN_MATCH_PLAYERS; ++i)
         team->team.playerNumbers[i] = (uint8_t)i;
-    team->team.tactics = 0; /* 4-4-2 */
     team->team.playerValuesDirty = TEAM_VALUES_DIRTY;
+    /* A projected slot and its UUID must change together. */
+    for (size_t i = 0; i < nbindings; ++i)
+        if (bindings[i].address == team)
+            bindings[i].map = selection;
+}
+
+void ModernRuntime_ReprojectBoundOpponents(ModernWorld *world)
+{
+    for (size_t i = 0; i < nbindings; ++i)
+        ModernRuntime_ProjectOpponent(world, bindings[i].address);
 }
 
 void ModernRuntime_RefreshOpponent(ModernWorld *world, TeamFileEx *team, uint16_t managedTeam)
@@ -62,14 +76,14 @@ void ModernRuntime_RefreshOpponent(ModernWorld *world, TeamFileEx *team, uint16_
         team->team.teamControls != TEAM_COMPUTER ||
         (team->team.countryNumber >= CN_EUROPE && team->team.countryNumber <= CN_OCEANIA))
         return;
-    TeamFileEx previous = *team;
-    ModernRuntime_ProjectOpponent(world, team);
-    /* Projecting after a transfer or an old save can move a player to a new
-     * physical slot. Keep match status and goals for surviving players. */
-    for (size_t i = 0; i < MODERN_MATCH_PLAYERS; ++i) {
-        PlayerFile *player = &team->players[i];
+    ModernRoster *roster = roster_for(world, team);
+    if (!roster || !ModernRuntime_Flush(world, team)) return;
+    /* Simulation updates the legacy fixture records. Apply their status
+     * before ranking the squad so it can affect who starts this fixture. */
+    for (size_t i = 0; i < roster->count; ++i) {
+        PlayerFile *player = &roster->players[i].swos;
         for (size_t j = 0; j < MODERN_MATCH_PLAYERS; ++j) {
-            const PlayerFile *old = &previous.players[j];
+            const PlayerFile *old = &team->players[j];
             if (old->nationality == player->nationality && old->shirtNumber == player->shirtNumber &&
                 !strncmp(old->playerName, player->playerName, sizeof player->playerName)) {
                 player->cardsInjuries = old->cardsInjuries;
@@ -78,6 +92,7 @@ void ModernRuntime_RefreshOpponent(ModernWorld *world, TeamFileEx *team, uint16_
             }
         }
     }
+    ModernRuntime_ProjectOpponent(world, team);
 }
 
 static unsigned starting_eleven_price(const ModernRoster *roster)
@@ -217,9 +232,9 @@ int ModernRuntime_ActiveClub(const ModernRoster *roster, uint16_t *team) {
     return 1;
 }
 
-unsigned ModernRuntime_PlayerAge(ModernWorld *world, const TeamFileEx *team, unsigned slot) {
+unsigned ModernRuntime_PlayerIdentity(ModernWorld *world, const TeamFileEx *team,
+                                      unsigned slot, char id[MODERN_ID_LEN]) {
     const ModernRoster *roster = roster_for(world, team);
-    char id[MODERN_ID_LEN];
     if (!roster) return 0;
     if (ModernRuntime_PlayerUUID(team, slot, id)) {
         for (size_t i = 0; i < roster->count; ++i)
@@ -242,7 +257,14 @@ unsigned ModernRuntime_PlayerAge(ModernWorld *world, const TeamFileEx *team, uns
         if (match) return 0;
         match = player;
     }
-    return match ? match->age : 0;
+    if (!match) return 0;
+    memcpy(id, match->id, MODERN_ID_LEN);
+    return match->age;
+}
+
+unsigned ModernRuntime_PlayerAge(ModernWorld *world, const TeamFileEx *team, unsigned slot) {
+    char id[MODERN_ID_LEN];
+    return ModernRuntime_PlayerIdentity(world, team, slot, id);
 }
 
 static ModernRoster *roster_for(ModernWorld *world, const TeamFileEx *team) {
@@ -309,14 +331,13 @@ int ModernRuntime_Activate(ModernWorld *world,TeamFileEx *team) {
     const int managed = team == &_careerTeam ||
         PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal) == _selTeamNumber;
     if(!(managed ? ModernCareer_Select16(r,slots)
-                 : ModernCareer_SelectAI16(r,slots)) ||
+                 : ModernCareer_SelectAI16ForTactics(r,team->team.tactics,PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal),slots)) ||
        !ModernCareer_BeginMatch(r,slots,&projected,&selection))return 0;
     /* Keep the career's tactics, funds, kit and mutable team metadata. Only
      * replace the 16 match-visible PlayerFile records. */
     memcpy(team->players,projected.players,sizeof team->players);
     for (size_t slot = 0; slot < MODERN_MATCH_PLAYERS; ++slot)
         team->team.playerNumbers[slot] = (uint8_t)slot;
-    if (!managed) team->team.tactics = 0; /* standard SWOS 4-4-2 */
     team->team.playerValuesDirty = TEAM_VALUES_DIRTY;
     bindings[nbindings].address=team;
     bindings[nbindings].map=selection;

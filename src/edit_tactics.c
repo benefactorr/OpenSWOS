@@ -95,7 +95,7 @@ extern uint16_t _tacticsChangedFlag;
 extern uint8_t _importTacticsMenu[];
 extern uint8_t _selectedFilename[];
 extern uintptr_t _extension;              /* file extension from GetFilenameAndExtension */
-extern uint8_t _importTacticsFilename;   /* filename buffer */
+extern uint8_t _importTacticsFilename[14];
 
 /* ---- String literals (defined in asm) ---- */
 extern uint8_t _aLoadEditedTact[];               /* "LOAD EDITED TACTICS" */
@@ -728,23 +728,30 @@ void ImportTactics(void)
 {
     EditTacticsMenuSavePlayerPositions();
 
+    _importMenuSelectedTactics = 0xFFFF;
     ShowMenu(_importTacticsMenu);
 
     int16_t selected = (int16_t)_importMenuSelectedTactics;
     if (selected < 0)
         return;
+    if (!_chooseTacticsTeamPtr ||
+        (selected != TACTIC_IMPORTED && (selected >= 19 || !_teamTacticsTable[selected])))
+        return;
 
+#ifdef SWOS_SDL_BUILD
+    if (selected == TACTIC_IMPORTED) TacticLoad_Log("apply to editor: begin");
+#endif
     if (selected != TACTIC_IMPORTED) {
         SaveCurrentTactics();
         _tacticsChangedFlag = 1;
 
         /* Copy positions + pairIds + ballOutOfPlay from the selected tactic (361 bytes) */
         TeamTactics *srcTactics = (TeamTactics *)_teamTacticsTable[selected];
-        uint8_t *src = (uint8_t *)srcTactics->positions;
-        uint8_t *dst = (uint8_t *)_editTacticsCurrentTactics.positions;
-        for (int16_t i = 369; i >= 0; i--) {
-            *dst++ = *src++;
-        }
+        const size_t offset = offsetof(TeamTactics, positions);
+        uint8_t *dst = (uint8_t *)&_editTacticsCurrentTactics + offset;
+        const uint8_t *src = (const uint8_t *)srcTactics + offset;
+        for (size_t i = 0; i < sizeof *srcTactics - offset; ++i)
+            dst[i] = src[i];
     }
 
     /* Mark team as changed */
@@ -753,6 +760,9 @@ void ImportTactics(void)
     MarkSelectedTeamsTacticsChanged();
     CopyCurrentTacticName();
     EditTactics_CommitPlayerPositionsAndRecalcSkill();
+#ifdef SWOS_SDL_BUILD
+    if (selected == TACTIC_IMPORTED) TacticLoad_Log("apply to editor: complete; returned to edit tactics");
+#endif
 }
 
 /* ================================================================
@@ -787,7 +797,7 @@ void SaveAndExitEditTactics(void)
 
             /* Build default filename: tactics name + ".TAC" */
             uint8_t *end = StringCopy((uint8_t *)_editTacticsCurrentTactics.name,
-                                       &_importTacticsFilename);
+                                       _importTacticsFilename);
             *end++ = '.';
             *end++ = 'T';
             *end++ = 'A';
@@ -796,13 +806,18 @@ void SaveAndExitEditTactics(void)
 
             /* Show file selection dialog */
             if (SelectFileToSaveDialog(0x2E544143,
-                                        &_importTacticsFilename,
+                                        _importTacticsFilename,
                                         _aSaveEditedTact) != 0)
                 goto cleanup;
 
             /* Copy selected filename (without extension) as new tactics name */
-            StringCopyUntilChar(_selectedFilename,
-                                 (uint8_t *)_editTacticsCurrentTactics.name, 0x2E);
+            size_t nameLength = 0;
+            while (nameLength < sizeof _editTacticsCurrentTactics.name - 1 &&
+                   _selectedFilename[nameLength] && _selectedFilename[nameLength] != '.')
+                ++nameLength;
+            for (size_t i = 0; i < nameLength; ++i)
+                _editTacticsCurrentTactics.name[i] = _selectedFilename[i];
+            _editTacticsCurrentTactics.name[nameLength] = 0;
 
             /* Write the tactics file */
             if (WriteTacticsFile(_selectedFilename,
@@ -810,7 +825,7 @@ void SaveAndExitEditTactics(void)
                 goto cleanup;
 
             CopyCurrentTacticName();
-            StringCopy(_selectedFilename, &_importTacticsFilename);
+            StringCopy(_selectedFilename, _importTacticsFilename);
             ApplyCurrentEditedTactics();
             ShowInsertDisk2Dialog(_aSaveEditedTact);
             SetExitMenuFlag();
@@ -2330,30 +2345,80 @@ __attribute__((used, externally_visible))
 void LoadTactics(void)
 {
     _importMenuSelectedTactics = 0xFFFF;
-
+#ifdef SWOS_SDL_BUILD
+    TeamTactics tactic;
+    TacticLoad_Log("LoadTactics enter destination=%s chosen slot=%u",
+                   _chooseTacticsTeamPtr ? "valid" : "missing", _chosenTactics);
+    if (!_chooseTacticsTeamPtr || _chosenTactics >= 19 || !_teamTacticsTable[_chosenTactics]) {
+        ShowErrorMenu((uint8_t *)"TACTICS EDITOR IS NOT READY");
+        return;
+    }
+#ifdef SWOS_ANDROID_BUILD
+    extern int Mobile_PickTactic(uint8_t *buf, int capacity);
+    static uint8_t document[MAX_TACTIC_FILE_SIZE];
+    const int size = Mobile_PickTactic(document, sizeof document);
+    TacticLoad_Log("phone picker result=%d", size);
+    if (size == -1) {
+        TacticLoad_Log("phone picker cancelled; returned to import menu");
+        return;
+    }
+    if (size != 0) {
+        int valid = size > 0 && DecodeTacticsFile(document, (uint32_t)size, &tactic);
+        TacticLoad_Log("phone document format validation=%s", valid ? "ok" : "rejected");
+        if (!valid) {
+            ShowErrorMenu((uint8_t *)(size < 0 ? "CANNOT READ TACTICS FILE" : "NOT A TACTICS FILE"));
+            TacticLoad_Log("phone document rejected; returned to import menu");
+            return;
+        }
+        _importTacticsFilename[0] = 0;
+        goto apply;
+    }
+#endif
+    if (Asset_PromptInsertSaveDiskDf0(_aLoadEditedTact) != 0)
+        return;
+    for (;;) {
+        if (GetFilenameAndExtension(0x2E544143u, _aLoadEditedTact, _aLoadEditedTact) != 0) {
+            ShowInsertDisk2Dialog(_aLoadEditedTact);
+            TacticLoad_Log("saved tactic selection ended; returned to import menu");
+            return;
+        }
+        int result = LoadTacticsData(_selectedFilename, &tactic);
+        if (!result)
+            break;
+        ShowErrorMenu((uint8_t *)(result == 1 ? "CANNOT READ TACTICS FILE" : "NOT A TACTICS FILE"));
+        TacticLoad_Log("saved tactic rejected; reopening selection");
+    }
+    StringCopy(_selectedFilename, _importTacticsFilename);
+    ShowInsertDisk2Dialog(_aLoadEditedTact);
+#ifdef SWOS_ANDROID_BUILD
+apply:
+#endif
+    TacticLoad_Log("apply validated tactic to editor buffer");
+    SaveCurrentTactics();
+    _editTacticsCurrentTactics = tactic;
+#else
     if (Asset_PromptInsertSaveDiskDf0(_aLoadEditedTact) != 0)
         goto end;
-
     if (GetFilenameAndExtension(0, _aLoadEditedTact, _aLoadEditedTact) != 0)
         goto cleanup;
-
-    if (_extension != 0x2E544143u) { /* '.TAC' */
+    if (_extension != 0x2E544143u) {
         ShowErrorMenu(_aNotATacticsFil);
         goto cleanup;
     }
-
     SaveCurrentTactics();
-
     if (ReadTacticsFile(_selectedFilename) != 0)
         goto cleanup;
-
-    StringCopy(_selectedFilename, &_importTacticsFilename);
-    _importMenuSelectedTactics = 1000;
+    StringCopy(_selectedFilename, _importTacticsFilename);
+#endif
+    _importMenuSelectedTactics = TACTIC_IMPORTED;
     _tacticsChangedFlag = 1;
-
+#ifdef SWOS_SDL_BUILD
+    TacticLoad_Log("leaving import menu for editor");
+#else
 cleanup:
     ShowInsertDisk2Dialog(_aLoadEditedTact);
 end:
+#endif
     SetExitMenuFlag();
 }
 

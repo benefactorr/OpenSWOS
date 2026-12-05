@@ -52,9 +52,9 @@ build/windows/x86_64/mod_career.o: src/mod_career.c \
  C:/msys64/mingw32/include/SDL2/SDL_misc.h include/online_account.h \
  include/game_types.h include/endian_helpers.h include/career_params.h \
  include/career_capacity.h include/teams.h include/menu_system.h \
- include/game_types.h include/modern_career_runtime.h \
- include/modern_career_roster.h include/modern_world.h \
- include/modern_roster.h
+ include/game_types.h include/transfer_market.h \
+ include/modern_career_runtime.h include/modern_career_roster.h \
+ include/modern_world.h include/modern_roster.h
 include/swos_platform.h:
 include/mod_api.h:
 include/swos_types.h:
@@ -116,6 +116,7 @@ include/career_capacity.h:
 include/teams.h:
 include/menu_system.h:
 include/game_types.h:
+include/transfer_market.h:
 include/modern_career_runtime.h:
 include/modern_career_roster.h:
 include/modern_world.h:

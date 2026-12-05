@@ -212,7 +212,7 @@ static uint32_t fs_delete(const char *path)
     return (remove(path) == 0) ? 1 : 0;
 }
 
-static uint32_t fs_listdir(const char *dirpath, uint8_t *out, uint32_t out_sz)
+static uint32_t fs_listdir(const char *dirpath, uint8_t *out, uint32_t out_sz, uint32_t filter)
 {
     DIR *d = opendir(dirpath);
     if (!d) {
@@ -224,11 +224,21 @@ static uint32_t fs_listdir(const char *dirpath, uint8_t *out, uint32_t out_sz)
     struct dirent *de;
     uint8_t *p = out;
     uint8_t *end = out + out_sz - 2;
+    /* AssetSys writes 32-byte records into a 1922-byte block at offset 2. */
+    const uint32_t maxEntries = 60;
     uint32_t n = 0;
 
-    while ((errno = 0, de = readdir(d)) != NULL) {
-        if (de->d_name[0] == '.') continue;
+    while (n < maxEntries && (errno = 0, de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.' || !has_save_ext(de->d_name)) continue;
+        if (filter == 0x2E544143u && strcasecmp(strrchr(de->d_name, '.'), ".TAC"))
+            continue;
         size_t len = strlen(de->d_name);
+        if (len > 12) continue;  /* the file dialog uses 8.3 names */
+        char path[1280];
+        struct stat st;
+        if (snprintf(path, sizeof path, "%s/%s", dirpath, de->d_name) >= (int)sizeof path ||
+            stat(path, &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG)
+            continue;
         if (p + len + 1 >= end) break;
         memcpy(p, de->d_name, len + 1);
         p += len + 1;
@@ -337,10 +347,9 @@ static uint32_t rob_get_file_size(uint8_t *name)
     return n;
 }
 
-static uint32_t rob_list_directory(uint8_t *name, uint8_t *callerBuf)
+static uint32_t rob_list_directory(uint32_t filter, uint8_t *callerBuf)
 {
-    (void)name;
-    uint32_t count = fs_listdir(swos_save_dir(), s_listdir_buf, sizeof(s_listdir_buf));
+    uint32_t count = fs_listdir(swos_save_dir(), s_listdir_buf, sizeof(s_listdir_buf), filter);
     if (count == 0) {
         _rnl_d1_return = 0;
         size = 0;
@@ -372,7 +381,7 @@ uint32_t RobNorthenLoader_C(uint32_t cmd, uint32_t arg1, uint8_t *name, uint8_t 
     case 0: return rob_load(name, buf);
     case 1: return rob_save(name, buf, arg1);
     case 2: return rob_delete(name);
-    case 3: return rob_list_directory(name, buf);
+    case 3: return rob_list_directory(arg1, buf);
     case 4: _rnl_d1_return = 0; return 0;
     case 5: return rob_get_file_size(name);
     case 6: return 0;

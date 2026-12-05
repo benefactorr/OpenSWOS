@@ -1,8 +1,8 @@
 build/windows/x86_64/menu_dialog.o: src/menu_dialog.c \
- include/swos_platform.h include/menu_dialog.h include/menu_load_json.h \
- include/swos_types.h include/menu_symbols.h include/menu_symbols.h \
- include/menu_system.h include/text_render.h include/game_types.h \
- include/endian_helpers.h include/mod_api.h \
+ include/swos_platform.h include/menu_dialog.h include/portrait_menu.h \
+ include/menu_load_json.h include/swos_types.h include/menu_symbols.h \
+ include/menu_symbols.h include/menu_system.h include/text_render.h \
+ include/game_types.h include/endian_helpers.h include/mod_api.h \
  C:/msys64/mingw32/include/SDL2/SDL.h \
  C:/msys64/mingw32/include/SDL2/SDL_main.h \
  C:/msys64/mingw32/include/SDL2/SDL_stdinc.h \
@@ -52,9 +52,12 @@ build/windows/x86_64/menu_dialog.o: src/menu_dialog.c \
  C:/msys64/mingw32/include/SDL2/SDL_timer.h \
  C:/msys64/mingw32/include/SDL2/SDL_version.h \
  C:/msys64/mingw32/include/SDL2/SDL_locale.h \
- C:/msys64/mingw32/include/SDL2/SDL_misc.h include/online_account.h
+ C:/msys64/mingw32/include/SDL2/SDL_misc.h include/online_account.h \
+ include/player_face3.h include/shirt_numbers.h include/sprites.h \
+ include/blitter.h
 include/swos_platform.h:
 include/menu_dialog.h:
+include/portrait_menu.h:
 include/menu_load_json.h:
 include/swos_types.h:
 include/menu_symbols.h:
@@ -115,3 +118,7 @@ C:/msys64/mingw32/include/SDL2/SDL_version.h:
 C:/msys64/mingw32/include/SDL2/SDL_locale.h:
 C:/msys64/mingw32/include/SDL2/SDL_misc.h:
 include/online_account.h:
+include/player_face3.h:
+include/shirt_numbers.h:
+include/sprites.h:
+include/blitter.h:

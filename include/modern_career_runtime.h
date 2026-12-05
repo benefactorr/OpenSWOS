@@ -7,12 +7,15 @@ int ModernRuntime_Requested(void);
 int ModernRuntime_Enabled(void);
 ModernRoster *ModernRuntime_Roster(ModernWorld *world, uint8_t file, uint8_t ordinal);
 int ModernRuntime_ActiveClub(const ModernRoster *roster, uint16_t *team);
+unsigned ModernRuntime_PlayerIdentity(ModernWorld *world, const TeamFileEx *team,
+                                      unsigned slot, char id[MODERN_ID_LEN]);
 unsigned ModernRuntime_PlayerAge(ModernWorld *world, const TeamFileEx *team, unsigned slot);
 unsigned ModernAI_RunTransfers(uint32_t seed, int show_summary);
 void ModernAI_TransfersMenu(void);
 void ModernSearch_Open(void);
 void ModernSearch_National(void);
 void ModernSearch_Offer(uint16_t team, const char *player_id);
+void ModernRuntime_ReprojectBoundOpponents(ModernWorld *world);
 void ModernRuntime_ProjectOpponent(ModernWorld *world, TeamFileEx *team);
 void ModernRuntime_RefreshOpponent(ModernWorld *world, TeamFileEx *team, uint16_t managedTeam);
 uint32_t ModernRuntime_ScaleOpeningBalance(ModernWorld *world, uint16_t team,

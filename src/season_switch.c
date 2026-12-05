@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "world.h"
-#ifdef _WIN32
+#ifdef SWOS_ANDROID_BUILD
+extern int Mobile_RestartSeason(const char *world, const char *action);
+#elif defined(_WIN32)
 #include <process.h>
 #include <windows.h>
 #else
@@ -108,7 +110,10 @@ int CareerPlus_LaunchRequestedSeason(void)
     const char *worldArg = requested == 2026 ? "--world=2627" : "--world=9697";
     const char *startArg = requestedAction == CAREER_PLUS_LOAD ?
         "--career-plus-load" : "--career-plus-setup";
-#ifdef _WIN32
+#ifdef SWOS_ANDROID_BUILD
+    if (Mobile_RestartSeason(worldArg, startArg))
+        return 0;
+#elif defined(_WIN32)
     char target[4096], quoted[sizeof target + 2];
     DWORD len = GetModuleFileNameA(NULL, target, sizeof target);
     if (len && len < sizeof target) {

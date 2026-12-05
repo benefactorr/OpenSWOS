@@ -3,6 +3,10 @@
  * No persistent cache: indexes are rebuilt each time the search opens.
  */
 #include "menu_data.h"
+#include "portrait_menu.h"
+#ifdef SWOS_ANDROID_BUILD
+#include "menu_system.h"
+#endif
 #include "menus.h"
 #include "teams.h"
 #include "career_teams.h"
@@ -35,6 +39,20 @@ static void search_log_close(void) {
 }
 #define SEARCH_CAP 65536
 #define SEARCH_ROWS 10
+#ifdef SWOS_ANDROID_BUILD
+#define SEARCH_CAPACITY PORTRAIT_SEARCH_ROWS
+#define SEARCH_INIT WorldSearchPortraitInit
+static int s_searchPageRows = SEARCH_ROWS;
+static int search_page_rows(void)
+{
+    return s_searchPageRows;
+}
+void WorldSearchPortraitInit(void);
+#else
+#define SEARCH_CAPACITY SEARCH_ROWS
+#define SEARCH_INIT 0
+#define search_page_rows() SEARCH_ROWS
+#endif
 
 typedef struct SearchPlayer {
     uint16_t team;
@@ -158,7 +176,7 @@ static const PlayerFile *replacement_for(uint16_t club, unsigned slot) {
 }
 
 static char s_title[]="WORLD PLAYER SEARCH";
-static char s_rows[SEARCH_ROWS][75];
+static char s_rows[SEARCH_CAPACITY][75];
 static char s_filterText[35], s_minText[35], s_maxText[35], s_pageText[40];
 static const unsigned s_priceBands[] = {0,50,100,250,500,1000,2000,5000,10000,30000,65535};
 /* SWOS positionAndFace bits 5..7: GK RB LB D RW LW M ATT.
@@ -210,7 +228,7 @@ static char s_colHead[]="PLAYER (AGE)         CLUB       POS   VALUE";
     {MENU_CMD_NAV,left,right,up,down}, {MENU_CMD_COLORS,0xE}, \
     {MENU_CMD_TEXT_PTR,0x0,str}, {MENU_CMD_ONSELECT_FIRE,fn}, MENU_CMD_END }
 static SearchMenu s_menu={
-    {0,0,0,SEARCH_FIRST_ROW_ENTRY}, MENU_MARK_BYTE_COORDS,
+    {SEARCH_INIT,SEARCH_INIT,0,SEARCH_FIRST_ROW_ENTRY}, MENU_MARK_BYTE_COORDS,
     {{48,4,-96,14},{MENU_CMD_COLORS,0x17},{MENU_CMD_TEXT_PTR,0,s_title},MENU_CMD_END},
     {{15,63,-28,9},{MENU_CMD_COLORS,0x0},{MENU_CMD_TEXT_PTR,STR_ALIGN_LEFT,s_colHead},MENU_CMD_END},
     BTN(8,23,145, SEARCH_MAX_ENTRY,SEARCH_MIN_ENTRY,SEARCH_EXIT_ENTRY,SEARCH_MAX_ENTRY,s_filterText,search_filter),
@@ -227,7 +245,32 @@ static SearchMenu s_menu={
     MENU_MARK_END_MENU
 };
 
+#ifdef SWOS_NATIVE_PORTRAIT
+uint8_t *WorldSearch_PackedMenu(void) { return (uint8_t *)&s_menu; }
+#endif
+
 static void search_choose(int n) { s_action=1; s_selected=n; SetExitMenuFlag(); }
+#ifdef SWOS_ANDROID_BUILD
+static void search_extra(MenuEntry *entry)
+{
+    search_choose(SEARCH_ROWS + entry->ordinal - SEARCH_EXIT_ENTRY - 1);
+}
+
+void WorldSearchPortraitInit(void)
+{
+    if (Platform_PortraitMenuPreferred())
+        MenuPortrait_InitSearch(SEARCH_FIRST_ROW_ENTRY, s_rows, search_extra);
+}
+#endif
+
+static int search_row_ordinal(int row)
+{
+#ifdef SWOS_ANDROID_BUILD
+    if (search_page_rows() > SEARCH_ROWS)
+        return MenuPortrait_SearchOrdinal(SEARCH_FIRST_ROW_ENTRY, row);
+#endif
+    return SEARCH_FIRST_ROW_ENTRY + row;
+}
 static void search_row0(void){search_choose(0);} static void search_row1(void){search_choose(1);}
 static void search_row2(void){search_choose(2);} static void search_row3(void){search_choose(3);}
 static void search_row4(void){search_choose(4);} static void search_row5(void){search_choose(5);}
@@ -458,15 +501,15 @@ static void build_list(void){
     s_visible=0;
     for(int i=0;i<s_count;i++)if((!s_filter||s_players[i].position==s_filter) && s_players[i].valueK>=s_priceBands[s_min] && s_players[i].valueK<=s_priceBands[s_max])s_filtered[s_visible++]=i;
     qsort(s_filtered,s_visible,sizeof(s_filtered[0]),compar_player);
-    if(s_page*SEARCH_ROWS>=s_visible)s_page=0;
-    int total=(s_visible+SEARCH_ROWS-1)/SEARCH_ROWS;if(!total)total=1;
+    if(s_page*search_page_rows()>=s_visible)s_page=0;
+    int total=(s_visible+search_page_rows()-1)/search_page_rows();if(!total)total=1;
     snprintf(s_filterText,sizeof(s_filterText),"POSITION: %s",s_posLabel[s_filter]);
     snprintf(s_minText,sizeof(s_minText),"MIN: %uK",s_priceBands[s_min]);
     snprintf(s_maxText,sizeof(s_maxText),"MAX: %s",s_max==10?"ANY":"LIMIT");
     if(s_max!=10)snprintf(s_maxText,sizeof(s_maxText),"MAX: %uK",s_priceBands[s_max]);
     snprintf(s_pageText,sizeof(s_pageText),"%d MATCHES  %d/%d",s_visible,s_page+1,total);
-    for(int row=0;row<SEARCH_ROWS;row++){
-        int at=s_page*SEARCH_ROWS+row;
+    for(int row=0;row<search_page_rows();row++){
+        int at=s_page*search_page_rows()+row;
         if(at>=s_visible){s_rows[row][0]=0;continue;}
         SearchPlayer *p=&s_players[s_filtered[at]];
         char val[16];
@@ -488,6 +531,10 @@ static void build_list(void){
     }
 }
 void WorldPlayerSearch(void){
+#ifdef SWOS_ANDROID_BUILD
+    const int classic = PortraitOverrides_PrepareSearch((const uint8_t *)&s_menu, "search/world");
+    s_searchPageRows = Platform_PortraitMenuPreferred() && !classic ? PORTRAIT_SEARCH_ROWS : SEARCH_ROWS;
+#endif
     /* Close a stale handle defensively; this entrypoint is synchronous. */
     search_log_close();
     s_log = fopen("world_player_search.log", "w");
@@ -514,13 +561,13 @@ void WorldPlayerSearch(void){
         if(s_action==3){s_min=(s_min+1)%11;if(s_min>s_max)s_max=s_min;s_page=0;focusEntry=SEARCH_MIN_ENTRY;continue;}
         if(s_action==7){s_max=(s_max+1)%11;if(s_max<s_min)s_min=s_max;s_page=0;focusEntry=SEARCH_MAX_ENTRY;continue;}
         if(s_action==4){if(s_page>0)s_page--;focusEntry=SEARCH_PREV_ENTRY;continue;}
-        if(s_action==5){if((s_page+1)*SEARCH_ROWS<s_visible)s_page++;focusEntry=SEARCH_NEXT_ENTRY;continue;}
+        if(s_action==5){if((s_page+1)*search_page_rows()<s_visible)s_page++;focusEntry=SEARCH_NEXT_ENTRY;continue;}
         if(s_action==1){
             /* Same offer dialog as the ordinary foreign/domestic market.
              * The worldwide index retains the actual team ID and physical
              * squad slot, which the offer routine expects. */
-            int at=s_page*SEARCH_ROWS+s_selected;
-            focusEntry=SEARCH_FIRST_ROW_ENTRY+s_selected;
+            int at=s_page*search_page_rows()+s_selected;
+            focusEntry=search_row_ordinal(s_selected);
             if(at>=0 && at<s_visible){
                 SearchPlayer selected=s_players[s_filtered[at]];
                 /* Guard the purchase entry point as well as the search scan. */

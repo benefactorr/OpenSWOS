@@ -1,9 +1,10 @@
 build/windows/x86_64/credits_menu.o: src/credits_menu.c \
  include/swos_platform.h include/credits_menu.h include/swos_types.h \
- include/menu_load_json.h include/menu_symbols.h include/menu_symbols.h \
- include/menu_system.h include/display.h include/text_render.h \
- include/game_types.h include/endian_helpers.h include/credits_text.h \
- include/gfx.h C:/msys64/mingw32/include/SDL2/SDL.h \
+ include/portrait_menu.h include/menu_load_json.h include/menu_symbols.h \
+ include/menu_symbols.h include/menu_system.h include/display.h \
+ include/text_render.h include/game_types.h include/endian_helpers.h \
+ include/credits_text.h include/gfx.h \
+ C:/msys64/mingw32/include/SDL2/SDL.h \
  C:/msys64/mingw32/include/SDL2/SDL_main.h \
  C:/msys64/mingw32/include/SDL2/SDL_stdinc.h \
  C:/msys64/mingw32/include/SDL2/SDL_config.h \
@@ -56,6 +57,7 @@ build/windows/x86_64/credits_menu.o: src/credits_menu.c \
 include/swos_platform.h:
 include/credits_menu.h:
 include/swos_types.h:
+include/portrait_menu.h:
 include/menu_load_json.h:
 include/menu_symbols.h:
 include/menu_symbols.h:

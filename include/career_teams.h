@@ -11,6 +11,7 @@
 int16_t GetTeamLeague(uint16_t teamNumber);
 
 /* --- Team lookup --- */
+void Career_SelectOpponent(TeamFileEx *team);
 TeamFileEx *GetTeamPointer(uint16_t teamId);
 TeamFileEx *VerifyTeamLoaded(uint16_t teamNum);
 void CopySelectedTeamNumbers(uint16_t count, uint8_t *dest);

@@ -10,7 +10,31 @@
 
 #include <stdint.h>
 
-enum { MENU_DIALOG_MAX_BUTTONS = 4 };
+enum { MENU_DIALOG_MAX_BUTTONS = 4, MENU_DIALOG_MAX_CLUB_ROWS = 48 };
+
+uint8_t *MenuDialog_ProfileMenu(void);
+void MenuDialog_ProfileFixture(void);
+struct MenuEntry;
+void MenuDialog_ProfileText(struct MenuEntry *entry);
+typedef struct MenuDialog_PlayerDetails {
+    const char *name, *age, *nationality, *position, *club, *value;
+    unsigned face;
+    const unsigned *ratings;
+    const char *totalRating;
+} MenuDialog_PlayerDetails;
+
+typedef struct MenuDialog_ClubRow {
+    char season[24], club[18], apps[12], goals[12];
+} MenuDialog_ClubRow;
+unsigned MenuDialog_ProfileRowsPerPage(int firstPage);
+int MenuDialog_ShowPlayerProfile(const MenuDialog_PlayerDetails *player, unsigned seasonGoals,
+                                 const MenuDialog_ClubRow *rows, unsigned rowCount,
+                                 const MenuDialog_ClubRow *total, unsigned page, unsigned pages);
+uint8_t *MenuDialog_SeasonMenu(void);
+void MenuDialog_SeasonFixture(void);
+void MenuDialog_RunSeasonTransition(void (*work)(void));
+void MenuDialog_SeasonStage(const char *stage);
+void MenuDialog_SeasonPulse(void);
 
 /* Shows the dialog until a button is chosen: its index (0..count-1), or -1 for ESC.
  * `text`: any case (shown in capitals: the menu font has no small letters), wrapped to the

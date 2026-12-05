@@ -219,6 +219,11 @@ typedef struct {
     int                    skip_image_reels;     /* [general] skip_image_reels: the intro's title only (--no-image-reels) */
     int                    no_load_pause;        /* [general] no_load_pause: no 3 s on the stadium screen (--no-load-pause) */
     int                    auto_centering;       /* [video] auto_centering: the window kept centred (--auto-centering) */
+#ifdef SWOS_ANDROID_BUILD
+    int                    menu_portrait;
+    int                    menu_orientation_changed;
+    int                    menu_orientation_log;
+#endif
     int                    show_fps;             /* [video] show_fps: the frames a second, top right (--show-fps) */
     int                    mouse_cursor;         /* [input] mouse_cursor: 0 system, 1 workbench2, 2 workbench1 */
     int                    cpu_tactics;          /* [gameplay] cpu_tactics: 0 normal, 1 expert (--improved-cpu-tactics) */

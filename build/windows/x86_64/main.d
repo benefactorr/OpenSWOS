@@ -1,5 +1,6 @@
 build/windows/x86_64/main.o: src/main.c include/swos_platform.h \
- include/season_switch.h C:/msys64/mingw32/include/SDL2/SDL.h \
+ include/portrait_menu.h include/season_switch.h \
+ C:/msys64/mingw32/include/SDL2/SDL.h \
  C:/msys64/mingw32/include/SDL2/SDL_main.h \
  C:/msys64/mingw32/include/SDL2/SDL_stdinc.h \
  C:/msys64/mingw32/include/SDL2/SDL_config.h \
@@ -70,6 +71,7 @@ build/windows/x86_64/main.o: src/main.c include/swos_platform.h \
  include/dos_music.h include/netplay_match.h include/rollback_rig.h \
  include/world.h include/phone_fetch.h
 include/swos_platform.h:
+include/portrait_menu.h:
 include/season_switch.h:
 C:/msys64/mingw32/include/SDL2/SDL.h:
 C:/msys64/mingw32/include/SDL2/SDL_main.h:

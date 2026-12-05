@@ -30,6 +30,13 @@ int16_t LoadDIYFile(uint8_t *filename);
 int16_t SaveDIYFile(uint8_t *filename);
 int16_t FindFilesExtensionPresent(uint8_t *ext);
 int16_t ReadTacticsFile(uint8_t *filename);
+#ifdef SWOS_SDL_BUILD
+struct TeamTactics;
+int LoadTacticsData(const uint8_t *filename, struct TeamTactics *tactic);
+void TacticLoad_Log(const char *format, ...) __attribute__((format(printf, 1, 2)));
+enum { MAX_TACTIC_FILE_SIZE = 64 * 1024 };
+int DecodeTacticsFile(const uint8_t *data, uint32_t size, struct TeamTactics *tactic);
+#endif
 int16_t WriteTacticsFile(uint8_t *filename, uint8_t *buffer);
 int16_t LoadHilFile(uint8_t *filename);
 int16_t DoSaveHighlights(uint8_t *filename);

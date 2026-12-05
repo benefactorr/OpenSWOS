@@ -35,6 +35,13 @@ extern "C" {
  * Returns 0 on success, non-zero on failure (file not found, OOM,
  * short read). On failure *out_buf is not modified. */
 int  swos_io_load_alloc(const uint8_t *name, uint8_t **out_buf, uint32_t *out_size);
+#ifdef SWOS_SDL_BUILD
+int  swos_io_load_alloc_bounded(const uint8_t *name, uint32_t max_size,
+                                uint8_t **out_buf, uint32_t *out_size);
+int  swos_io_load_save_traced(const uint8_t *name, uint32_t max_size,
+                              uint8_t **out_buf, uint32_t *out_size,
+                              void (*trace)(const char *, ...));
+#endif
 
 /* Read a runtime file relative to the data root, rather than save/. */
 int  swos_io_load_data_alloc(const char *name, uint8_t **out_buf, uint32_t *out_size);

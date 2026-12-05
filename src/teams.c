@@ -4057,3 +4057,9 @@ exit_return:
     /* locret_13E7AC: */
     return;
 }
+
+const char *PlayerPositionAbbreviation(uint8_t positionAndFace)
+{
+    static const char *const labels[] = {"GK", "RB", "LB", "D", "RW", "LW", "M", "ATT"};
+    return labels[(positionAndFace & PF_POSITION_MASK) >> PF_POSITION_SHIFT];
+}

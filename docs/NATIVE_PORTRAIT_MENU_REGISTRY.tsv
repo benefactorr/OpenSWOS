@@ -1,0 +1,103 @@
+identifier	category	definition
+buyOtherPlayersMenu	Transfers and searches	packed
+buyPlayerMenu	Transfers and searches	packed
+careerMenu	Career and finance	packed
+careerOverMenu	Career and finance	packed
+chairmanMemosMenu	Other	packed
+chooseTacticsMenu	Match and tactics	packed
+chooseTeamsFriendlyMenu	Squad and teams	packed
+chooseTeamsFriendlyMenu2	Squad and teams	packed
+chooseTeamsMenu	Squad and teams	packed
+clubBusinessMenu	Career and finance	packed
+competitionStatsMenu	Competitions and history	packed
+competitionTopGoalScorersMenu	Competitions and history	packed
+contestMenu	Competitions and history	packed
+continueAbortMenu	Other	packed
+continueMenu	Other	packed
+designDiyCupMenu	Competitions and history	packed
+designDiyLeagueMenu	Competitions and history	packed
+designDiyTournamentMenu	Other	packed
+diyCupMenu	Competitions and history	packed
+diyLeagueTournamentMenu	Competitions and history	packed
+editTacticsMenu	Match and tactics	packed
+editTeamsMenu	Squad and teams	packed
+friendlyGameMenu	Match and tactics	packed
+gotJobOfferMenu	Career and finance	packed
+highlightsMenu	Other	packed
+importTacticsMenu	Match and tactics	packed
+jobOffersMenu	Career and finance	packed
+managementRecordMenu	Other	packed
+nationalTeamAddPlayerMenu	Squad and teams	packed
+offersMenu	Transfers and searches	packed
+optionsMenu	Settings	packed
+playMatchMenu	Match and tactics	packed
+playerOffersMenu	Transfers and searches	packed
+playerTransferMenu	Transfers and searches	packed
+selectFilesMenu	Other	packed
+selectNationalTeamMenu	Squad and teams	packed
+selectTeamsForTacticsMenu	Squad and teams	packed
+selectTeamsMenu	Squad and teams	packed
+showPlayerMarketMenu	Transfers and searches	packed
+squadMenu	Squad and teams	packed
+stadiumMenu	Match and tactics	packed
+swosMainMenu	Other	packed
+thirdPartyOfferMenu	Transfers and searches	packed
+topGoalScorersMenu	Other	packed
+transferMarketMenu	Transfers and searches	packed
+viewCompetitionsMenu	Competitions and history	packed
+viewSquadMenu	Squad and teams	packed
+search/world	Transfers and searches	packed
+search/national	Transfers and searches	packed
+search/modern	Transfers and searches	packed
+worldWinnersMenu	Competitions and history	packed
+classicInternationalDrawMenu	Other	packed
+pastWinnersMenu	Competitions and history	packed
+diskMenu	Other	packed
+diyCompetitionMenu	Competitions and history	packed
+openswos/careerPlusControlsMenu	Career and finance	installed JSON
+openswos/choiceMenu	Other	installed JSON
+openswos/controlsMenu	Settings	installed JSON
+openswos/creditsMenu	Other	installed JSON
+openswos/fullCreditsMenu	Other	installed JSON
+openswos/joypadConfigMenu	Other	installed JSON
+openswos/menuDialog	Other	installed JSON
+openswos/modEntriesMenu	Other	installed JSON
+openswos/modPageMenu	Other	installed JSON
+openswos/modsMenu	Other	installed JSON
+openswos/quickAccessMenu	Other	installed JSON
+openswos/settingsMenu	Settings	installed JSON
+openswos/settingsPage	Settings	installed JSON
+openswos/teamPacksMenu	Squad and teams	installed JSON
+p2p/p2pMenu	Other	installed JSON
+p2p/rateMatchMenu	Match and tactics	installed JSON
+swos2020/AboutMPMenu	Other	installed JSON
+swos2020/cupMatchViewMenu	Competitions and history	installed JSON
+swos2020/customTacticsWarningMenu	Match and tactics	installed JSON
+swos2020/hostGameMessageMenu	Other	installed JSON
+swos2020/leagueInfo1Menu	Competitions and history	installed JSON
+swos2020/leagueInfo2Menu	Competitions and history	installed JSON
+swos2020/leagueInfoMainMenu	Competitions and history	installed JSON
+swos2020/leagueInfoViewMenu	Competitions and history	installed JSON
+swos2020/logInMenu	Other	installed JSON
+swos2020/matchInfoMenu	Match and tactics	installed JSON
+swos2020/matchMakingMenu	Match and tactics	installed JSON
+swos2020/matchViewMenu	Match and tactics	installed JSON
+swos2020/messageMenu	Other	installed JSON
+swos2020/mLogReaderMenu	Other	installed JSON
+swos2020/mLogStatsMenu	Other	installed JSON
+swos2020/mLogTickerMenu	Other	installed JSON
+swos2020/mmSettingsMenu	Settings	installed JSON
+swos2020/mpGameSetupMenu	Other	installed JSON
+swos2020/mpWaitingMenu	Other	installed JSON
+swos2020/myFriendlyStatsMenu	Match and tactics	installed JSON
+swos2020/myRankedStatsMenu	Other	installed JSON
+swos2020/newsMenu	Other	installed JSON
+swos2020/oooInfoMenu	Other	installed JSON
+swos2020/openLobbyMenu	Other	installed JSON
+swos2020/playerInfoMenu	Squad and teams	installed JSON
+swos2020/rankingMenu	Other	installed JSON
+swos2020/rankingsMenu	Other	installed JSON
+swos2020/selectFunCupTeams	Squad and teams	installed JSON
+swos2020/selectMyCustomTeams	Squad and teams	installed JSON
+swos2020/selectUniformMenu	Other	installed JSON
+swos2020/tournaInfoMenu	Other	installed JSON

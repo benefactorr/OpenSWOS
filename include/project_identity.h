@@ -43,6 +43,7 @@
  * application id and the iOS bundle id -- an app's identity in its store and on the phone, so a
  * fork's own apps install beside OpenSWOS's. Read from here by the mobile build. */
 #define PROJECT_APP_ID          "net.openswos.game"
+#define PROJECT_ANDROID_APP_ID  "net.openswos.careerplus"
 
 /* The phone apps' link scheme: OpenSWOS Setup's Wi-Fi copy opens the app with
  * <scheme>://get?h=<address>&k=<key> (include/phone_copy.h). A fork's own, so a link opens its app.

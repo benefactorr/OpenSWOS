@@ -1,5 +1,8 @@
+#include "career_params.h"
+#include "career_cards.h"
 #ifdef SWOS_SDL_BUILD
 #include "modern_career_runtime.h"
+#include "player_profile.h"
 #endif
 /*
  * Amiga SWOS RE Project
@@ -25,6 +28,12 @@
 #include "menu_system.h"
 #include "game_types.h"
 #include <string.h>
+#ifdef SWOS_ANDROID_BUILD
+#include "portrait_menu.h"
+#include "modern_national.h"
+#include "text_render.h"
+extern void *_charTables[];
+#endif
 #ifdef SWOS_SDL_BUILD
 #include "uniform.h"            /* the UNIFORM button (entry 68) */
 #include "custom_team.h"        /* (CUSTOM) where the country would be named */
@@ -701,7 +710,11 @@ void SetVariableButtons(void) {
         _menuEntries[10].isInvisible = 1;
 
         TeamFileEx *t2 = _playMatchTeam2Ptr;
-        if (t2->team.teamControls != TEAM_COMPUTER || !_squadChangesAllowed)
+        if (t2->team.teamControls != TEAM_COMPUTER || !_squadChangesAllowed
+#ifdef SWOS_ANDROID_BUILD
+            || Platform_PortraitMenuActive()
+#endif
+        )
             _menuEntries[7].isInvisible = 1;
 
         _menuEntries[11].isInvisible = 0;
@@ -771,7 +784,7 @@ void SetVariableButtons(void) {
 
         if (!_showingCpuTeams) {
             int16_t diff = (int16_t)_numPlayersToShowInMenu - (int16_t)_pmMenuNumPlayers;
-            if (diff != 0) {
+            if (diff > 0) {
                 _menuEntries[29].isInvisible = 0;
                 if (diff != 1) _menuEntries[30].isInvisible = 0;
             }
@@ -809,9 +822,23 @@ void SetVariableButtons(void) {
     UpdateUniformButton();
 }
 
+static uint16_t s_reserveOffset;
+
+static uint16_t PlayMatchReserveSlot(void)
+{
+    return 11 + _maxSubstitutesEntries + s_reserveOffset;
+}
+
+int PlayMatchCanBrowseReserves(void)
+{
+    return !_viewingOpponentTeam && !_showingCpuTeams &&
+        _numPlayersToShowInMenu > 12 + _maxSubstitutesEntries;
+}
+
 /* ================================================================ */
 __attribute__((used, externally_visible))
 void PlayMatchMenuReinit(void) {
+    s_reserveOffset = 0;
     UpdateTeamCheckmark();
     _pmMenuNumPlayers = 16 - 5 + _maxSubstitutesEntries;
 
@@ -902,7 +929,7 @@ void OnSwapPlayer(MenuEntry *a5) {
     /* Normal player path */
     {
         int16_t d6 = a5->ordinal - _menuEntries[13].ordinal;
-        if (d6 == 16) d6 = d6 - 5 + _maxSubstitutesEntries;
+        if (d6 == 16) d6 = PlayMatchReserveSlot();
 
         uint16_t slot, fIdx;
         GetPlayerInfoBreakPosition((TeamFileEx *)_playMatchTeam1Ptr, (uint16_t)d6, &slot, &fIdx);
@@ -1160,6 +1187,7 @@ void ViewOpponentsSelect(void) {
         goto common;
     }
     if (_trainingGame) {
+        s_reserveOffset = 0;
         _is_A_team ^= 1;
         TeamFileEx *tmp = _playMatchTeam1Ptr;
         _playMatchTeam1Ptr = _playMatchTeam2Ptr;
@@ -1180,7 +1208,11 @@ void ViewOpponentsSelect(void) {
     }
     _viewingOpponentTeam = 1;
     {
-        if (_playMatchTeam2Ptr->team.teamControls != TEAM_COMPUTER || !_squadChangesAllowed)
+        if (_playMatchTeam2Ptr->team.teamControls != TEAM_COMPUTER || !_squadChangesAllowed
+#ifdef SWOS_ANDROID_BUILD
+            || Platform_PortraitMenuActive()
+#endif
+        )
             SetCurrentEntry(11);
     }
 common:
@@ -1211,6 +1243,20 @@ void ReturnFromViewOpponent(void) {
 /* ================================================================ */
 __attribute__((used, externally_visible))
 void PlayMatchOnSelect30(void) {
+#ifdef SWOS_SDL_BUILD
+    if (_gameType == GAME_TYPE_CAREER
+#ifdef SWOS_NATIVE_PORTRAIT
+        || Platform_PortraitMenuActive()
+#endif
+       ) {
+        if (PlayMatchCanBrowseReserves()) {
+            const unsigned count = _numPlayersToShowInMenu - (11 + _maxSubstitutesEntries);
+            s_reserveOffset = PlayerProfile_CycleReserve(s_reserveOffset, count, 1);
+            DrawMenu();
+        }
+        return;
+    }
+#endif
     TeamFileEx *team = (TeamFileEx *)_playMatchTeam1Ptr;
     /* An international cup supplies a 16-player fixture copy, but all
      * additional call-ups live in the managed 20-player career selection.
@@ -1225,6 +1271,19 @@ void PlayMatchOnSelect30(void) {
 
 /* ================================================================ */
 __attribute__((used, externally_visible))
+void PlayMatchPreviousReserve(void)
+{
+    if (!PlayMatchCanBrowseReserves())
+        return;
+    const unsigned count = _numPlayersToShowInMenu - (11 + _maxSubstitutesEntries);
+#ifdef SWOS_SDL_BUILD
+    s_reserveOffset = PlayerProfile_CycleReserve(s_reserveOffset, count, -1);
+#else
+    s_reserveOffset = (s_reserveOffset + count - 1) % count;
+#endif
+    DrawMenu();
+}
+
 void PlayMatch30AfterDraw(void) {
     CallDrawMenuItem(&_menuEntries[29]);
 }
@@ -1302,7 +1361,7 @@ void DrawPlayerEntries(MenuEntry *a5) {
 
     if (d7 == 16) {
         d5 = 1;
-        d7 = d7 - 5 + _maxSubstitutesEntries;
+        d7 = PlayMatchReserveSlot();
         bgE->bgColor = (bgE->bgColor & 0xFFF0) | BLUE_TO_BLACK_8;
         numE->bgColor = (numE->bgColor & 0xFFF0) | BLUE_TO_BLACK_8;
     } else if (d7 < 11) {
@@ -1346,8 +1405,10 @@ void DrawPlayerEntries(MenuEntry *a5) {
      * directly and is unaffected by the flag — still drew the "3" indicator.
      * Same split already applied to the edit-tactics squad screen
      * (edit_tactics.c EditTacticsAfterDrawPlayerNames). */
+    const PlayerFile *shown = &((const PlayerFile *)player)[2];
+    unsigned ban = CareerCards_Ban(PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal), shown);
     if (!_viewingOpponentTeam) {
-        if (IsPlayerInjuredForDisplay((PlayerFile *)player, _playMatchExcludeFlags)) {
+        if (ban || IsPlayerInjuredForDisplay((PlayerFile *)player, _playMatchExcludeFlags)) {
             bgE->bgColor = (bgE->bgColor & 0xFFF0) | RED_10;
             numE->bgColor = (numE->bgColor & 0xFFF0) | RED_10;
         }
@@ -1361,17 +1422,16 @@ void DrawPlayerEntries(MenuEntry *a5) {
 
     bgE->y = a5->y;
 
-    /* The status sprite's flag is a DISPLAY selector, not an availability
-     * mask. Nonzero shows cards only; zero shows injury severity. Do not pass
-     * the strict eligibility mode (-1) to it: that hides injury icons. */
-    {
-        const PlayerFile *shown = &((const PlayerFile *)player)[2];
-        uint16_t iconMode = (shown->cardsInjuries & 0x03u) ? 1 : 0;
-        SetSquadMenuEntryStatusSprite(bgE, (PlayerFile *)player, iconMode);
+    if (ban) {
+        bgE->fgWord = 0x92 + ban - 1;
+        bgE->bgColor &= 0xFFF0;
+    } else {
+        SetSquadMenuEntryStatusSprite(bgE, (PlayerFile *)player,
+                                     _gameType == GAME_TYPE_CAREER ? 0 : _playMatchExcludeFlags);
     }
 
-    /* Position change arrows */
-    if (!_viewingOpponentTeam && d4 < 11) {
+    /* Position change arrows must not obscure a suspension. */
+    if (!ban && !_viewingOpponentTeam && d4 < 11) {
         uint8_t cur = _playerPositionsArray[d1];
         uint8_t old = _oldPlayerPositionsArray[d1];
         if (cur < old) bgE->fgWord = SPR_CROSS_SMALL;       /* value fell → red cross */
@@ -1408,9 +1468,53 @@ void DrawPlayerEntries(MenuEntry *a5) {
     }
     shE->y = a5->y;
 
-    /* Surname entry (entry 33 = numE) */
+    /* The portrait roster has a separate line for the full name. */
+#ifdef SWOS_ANDROID_BUILD
+    uint8_t portraitName[sizeof playerPf->playerName + 6];
+#endif
     {
         uint8_t *surname = ExtractSurname((uint8_t *)playerPf->playerName, 0x800D);
+#ifdef SWOS_ANDROID_BUILD
+        if (g_portraitMenuTarget && a5->dwWidth > 26) {
+            memcpy(portraitName, playerPf->playerName, sizeof playerPf->playerName);
+            size_t length = 0;
+            while (length < sizeof playerPf->playerName && portraitName[length])
+                length++;
+            unsigned age = 0;
+            if (_gameType == GAME_TYPE_CAREER) {
+                if (ModernRuntime_Enabled()) {
+                    age = team->team.countryNumber >= 80 && team->team.countryNumber <= 85 ?
+                        ModernNational_PlayerAge(ModernWorld_Active(), team, fIdx) :
+                        ModernRuntime_PlayerAge(ModernWorld_Active(), team, fIdx);
+                } else if (World_Current() == WORLD_9697) {
+                    extern unsigned SWOS_IdentityAgeForClub(unsigned, unsigned, unsigned *, unsigned *);
+                    extern int SWOS_AgesLookupExact(const char *, unsigned *);
+                    unsigned identity = 0;
+                    const unsigned teamId = PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal);
+                    if (!SWOS_IdentityAgeForClub(teamId, fIdx, &age, &identity) || !identity) {
+                        portraitName[length] = 0;
+                        SWOS_AgesLookupExact((const char *)portraitName, &age);
+                    }
+                }
+            }
+            uint8_t suffix[6] = {0};
+            if (age >= 14 && age <= 60) {
+                suffix[0] = ' ';
+                suffix[1] = '(';
+                suffix[2] = '0' + age / 10;
+                suffix[3] = '0' + age % 10;
+                suffix[4] = ')';
+            }
+            for (;;) {
+                memcpy(portraitName + length, suffix, suffix[0] ? sizeof suffix : 1);
+                if (!length || !_charTables[0] ||
+                    GetTextWidth(portraitName, _charTables[0]) <= a5->dwWidth - 27)
+                    break;
+                length--;
+            }
+            surname = portraitName;
+        }
+#endif
         numE->fg = (uintptr_t)surname;
         numE->y = a5->y;
     }
@@ -1478,7 +1582,35 @@ void DrawPlayerEntries(MenuEntry *a5) {
 
     ModHooks_PlayerRowDrawn(1 /* MODROWS_PLAY_MATCH */, PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal),
                             (uint8_t)fIdx, d7, 31, 6, (const PlayerFile *)(player + sizeof(TeamFile)));
+#ifdef SWOS_SDL_BUILD
+    PlayerProfile_Row((const TeamFileEx *)(player - fIdx * sizeof(PlayerFile)), fIdx, bgE, a5);
+#endif
     DrawMultipleItems(6, &_menuEntries[31]);
+#ifdef SWOS_SDL_BUILD
+    PlayerProfile_Row(NULL, 0, NULL, NULL);
+#endif
+#ifdef SWOS_ANDROID_BUILD
+    if (g_portraitMenuTarget && a5->dwWidth >= 160 &&
+        (playerPf->positionAndFace & PF_POSITION_MASK)) {
+        /* Use the same packed skill nibbles as the squad's attributes view. */
+        const uint8_t ratings[] = {
+            (uint8_t)playerPf->passing, (uint8_t)playerPf->speedFinishing >> 4,
+            (uint8_t)playerPf->velocityHeading, (uint8_t)playerPf->velocityHeading >> 4,
+            (uint8_t)playerPf->tacklingControl, (uint8_t)playerPf->tacklingControl >> 4,
+            (uint8_t)playerPf->speedFinishing
+        };
+        uint8_t label[14];
+        for (unsigned i = 0; i < sizeof ratings; i++) {
+            label[2 * i] = '0' + (ratings[i] & 7u);
+            if (i + 1 < sizeof ratings)
+                label[2 * i + 1] = ' ';
+        }
+        label[sizeof label - 1] = 0;
+        if (GetTextWidth(label, _charTables[0]) <= 54)
+            DrawMenuText(a5->x + 66, a5->y + (3 * a5->dwHeight) / 4 - 4,
+                         2, label, _charTables[0]);
+    }
+#endif
 }
 
 /* ================================================================
@@ -1641,9 +1773,10 @@ int16_t ShowPlayMatchMenu(int16_t controlFlags, int16_t _maxSubstitutes,
     _playMatchTeam2Ptr = team2;
     ReconcileNationalMatchStatus(team1);
     ReconcileNationalMatchStatus(team2);
+    CareerParams_MatchSubstitutions(_gameType, _trainingGame, NULL, &_maxSubstitutes);
 #ifdef SWOS_SDL_BUILD
-    if (_gameType == GAME_TYPE_CAREER && ModernRuntime_Enabled() &&
-        (!_trainingGame || _maxSubstitutes > 5))
+    if (_gameType == GAME_TYPE_CAREER && _trainingGame && ModernRuntime_Enabled() &&
+        _maxSubstitutes > 5)
         _maxSubstitutes = 5;
 #endif
     _maxSubstitutesEntries = (uint16_t)_maxSubstitutes;

@@ -20,7 +20,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-OUT=include/swos_build.h
+OUT=${1:-include/swos_build.h}
 
 if git rev-parse --git-dir >/dev/null 2>&1; then
     ID=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)

@@ -1,6 +1,7 @@
 build/windows/x86_64/platform_sdl.o: src/platform_sdl.c \
- include/swos_platform.h include/project_identity.h \
- include/platform_sdl.h C:/msys64/mingw32/include/SDL2/SDL.h \
+ include/swos_platform.h include/portrait_menu.h include/credits_menu.h \
+ include/swos_types.h include/project_identity.h include/platform_sdl.h \
+ C:/msys64/mingw32/include/SDL2/SDL.h \
  C:/msys64/mingw32/include/SDL2/SDL_main.h \
  C:/msys64/mingw32/include/SDL2/SDL_stdinc.h \
  C:/msys64/mingw32/include/SDL2/SDL_config.h \
@@ -50,14 +51,17 @@ build/windows/x86_64/platform_sdl.o: src/platform_sdl.c \
  C:/msys64/mingw32/include/SDL2/SDL_version.h \
  C:/msys64/mingw32/include/SDL2/SDL_locale.h \
  C:/msys64/mingw32/include/SDL2/SDL_misc.h include/mod_hooks.h \
- include/swos_types.h include/swos_settings.h include/platform_sdl.h \
- include/text_render.h include/game_types.h include/endian_helpers.h \
- include/gfx.h include/gpu_present.h include/gfx.h include/match_chat.h \
+ include/swos_settings.h include/platform_sdl.h include/text_render.h \
+ include/game_types.h include/endian_helpers.h include/gfx.h \
+ include/gpu_present.h include/gfx.h include/match_chat.h \
  include/crt_effects.h include/display.h include/dos_mode.h \
  include/dos_gameplay.h include/dos_graphics.h include/build_info.h \
  include/pixel_filter.h include/team_colors.h include/match_setup.h \
  include/gpu_slang.h
 include/swos_platform.h:
+include/portrait_menu.h:
+include/credits_menu.h:
+include/swos_types.h:
 include/project_identity.h:
 include/platform_sdl.h:
 C:/msys64/mingw32/include/SDL2/SDL.h:
@@ -111,7 +115,6 @@ C:/msys64/mingw32/include/SDL2/SDL_version.h:
 C:/msys64/mingw32/include/SDL2/SDL_locale.h:
 C:/msys64/mingw32/include/SDL2/SDL_misc.h:
 include/mod_hooks.h:
-include/swos_types.h:
 include/swos_settings.h:
 include/platform_sdl.h:
 include/text_render.h:

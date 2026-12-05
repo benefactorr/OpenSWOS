@@ -1,0 +1,29 @@
+# Android portrait overhaul verification
+
+The update changes seven registered portrait menus. Career setup gains separate nationality controls, Play Match gains reserve navigation, the shared player list gains a last-row portrait shortcut, and the team and competition picker gives short lists taller rows and dense lists a second column. The final club and national-team picker uses matching visual and touch rectangles, Choose Tactics restores its full-width Exit, and market rows split player names and club names across two lines. The native editor exposes the new controls through their ordinary menu entries.
+
+## Verification
+
+| Evidence | Result |
+| --- | --- |
+| Native Windows registry capture | 102 of 102 registered menus rendered a frame with visible native entries. This was a fixture smoke test. The bounds audit recorded 1,279 inspection candidates after restoring the off-canvas Choose Tactics target and removing the overlapping team-picker overrides. Candidates include dense rows under 24 logical pixels, intersecting bounds, and intentional touch overrides. See `build/portrait-qa/overhaul/final-audit/geometry-findings.tsv`. |
+| Native Windows editor | Passed keyboard move and resize, undo and redo, live mouse dragging, menu switching, group selection, save, reload, backup and save-first runs. The test initializes its fixture at 800 logical pixels before checking F6 at 960. |
+| Native control geometry | Career setup and Play Match passed at 336 Ã— 440, 336 Ã— 640, 336 Ã— 800 and 336 Ã— 960. The test checks visibility, screen bounds, visual and touch alignment, and conflicting targets for the new controls. |
+| Pixel 8 emulator, 1080 Ã— 2400 at 420 dpi | In 1996/97, a tap changed ENG to SCO and the reverse tap restored ENG. The final APK passed the automated nationality test and visited all 12 classic reserve entries. A new Arsenal career retained SCO in the saved manager field as nationality 31. The first fixture was resolved using View Result. The 4?1 result persisted after a cold restart and reload. In a separate international test, tapping England selected England. The national player search added Alan Shearer and the selection appeared in the squad. |
+| Pixel 8 emulator, 1080 Ã— 2400 at 420 dpi, final APK | In 2026/27, ENG wrapped to OTHER with a tap on minus and back to ENG with a tap on plus. The automated nationality tap test passed. The last visible squad portrait opened player 24. The automated pre-match test checked both reserve buttons, visited all eight reserves with portrait taps and wrapped to the first. A separate run moved Piero HincapiÃ© onto the bench and Eberechi Eze into the vacated reserve slot. Android Back returned from the lineup through the standings to the career hub. Club Business, View World and Past Winners opened. The first match was played to full time through touch, with restarts taken using the Fire control. The 0?3 result appeared in the standings and persisted after saving, installing an APK update and reloading. The final APK also showed the corrected market row layout, paged to results 22?25, and preserved all save files. |
+| Pixel 8 emulator, 900 Ã— 1600 at 360 dpi, final APK | Cold-started the emulator app at the alternate display configuration, opened 2026/27 setup and changed ENG to SCO with a real tap. Restored the default display configuration after testing. |
+| Android debug APK | Gradle rebuilt the ARM64 and x86-64 native libraries and verified 96 base menu assets. The packaged portrait JSON matched the source bytes. The signed APK installed over the existing app with `adb install -r`. Its SHA-256 matched the installed base APK pulled from the emulator. |
+
+The runtime measured a scale of 2.988 physical pixels per logical pixel on the native Pixel 8 configuration and 1.955 on the reduced configuration. The 48-logical-pixel nationality buttons therefore measured approximately 54.6 dp and 41.7 dp, respectively. The packaged layout uses its authored 336 Ã— 720 canvas on both Android runs. The separate native fixtures exercised the four alternate logical heights above.
+
+- APK SHA-256: `88f6442ee188314a4be7dcb187a7607a88602de36201264a6ec9d252bd2aa592`
+- Packaged layout SHA-256: `f538e537a4832158222cddc31a7e1f759d24b835f4374b5639773c7d999e3afc`
+- APK, build logs, emulator screenshots and native registry output are in `build/portrait-qa/overhaul`.
+
+Run `python -B scripts/test_portrait_career_controls.py` after building the native Windows executable. Run `python -B scripts/test_android_portrait_career_controls.py nationality --adb <adb>` while the Career setup is open. For the live managed lineup, use `reserves --reserve-count N` with the number of available reserves. The Android script dispatches real input events and checks the changing field or reserve row in the presented framebuffer.
+
+## Remaining verification
+
+The fixture sweep leaves live menus and edge cases to test individually. Full touch target and text audits are still open, particularly dense legacy tables, the club grid, small displays, transfer details and international flows. The nationality field still uses the original database abbreviations. The existing career startup consumes the same nationality value updated by the new buttons. The classic save confirmed SCO. The modern test save retained ENG. The classic run used the simulated result path, so a played classic match remains to be tested. Physical phone, Android Studio UI, a complete international career and full cross-device coverage remain open. The working tree already contained unrelated changes, so the overhaul was left uncommitted.
+
+Source inspection also found combined FIRE and direction input in DIY tournament qualifier editing, custom kit editing, transfer offer amount editing and the tactics pitch editor. Transfer offer amounts already have native touch buttons. The other paths still need individual touch testing and any applicable changes.

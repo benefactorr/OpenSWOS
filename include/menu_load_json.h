@@ -23,6 +23,16 @@ void     MenuJson_RegisterSymbols(const MenuSymbol *syms, int count);
 /* A menu with no compiled counterpart, by path under data_json/menus/ without
  * ".json" (e.g. "swos2020/logInMenu"). Built once and cached; NULL if it cannot be. */
 uint8_t *MenuJson_Load(const char *name);
+#if defined(_WIN32) || defined(SWOS_ANDROID_BUILD)
+int MenuJson_StaticCount(void);
+const char *MenuJson_StaticName(int index);
+uint8_t *MenuJson_StaticMenu(int index);
+#endif
+
+#if defined(SWOS_ANDROID_BUILD) || defined(_WIN32)
+const char *MenuJson_PackedName(const uint8_t *menu);
+const char *MenuJson_PackedSource(const uint8_t *menu);
+#endif
 
 /* Unpack such a menu into scratch memory and check the result against its JSON.
  * Mismatch count, or -1 if it would not load. */

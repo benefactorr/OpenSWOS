@@ -8,6 +8,7 @@
 #include "game_types.h"
 #include "career_params.h"
 #include "teams.h"
+#include "transfer_market.h"
 #ifdef SWOS_SDL_BUILD
 #include "modern_career_runtime.h"
 #endif
@@ -17,12 +18,9 @@
 extern int32_t Career_PeekTeam(uint16_t teamId, TeamFileEx *out);                       /* career_teams.c */
 extern int32_t Career_WriteTeamPlayer(uint16_t teamId, uint16_t slot, const PlayerFile *player);   /* transfer_market.c */
 extern void    ShowPlayerOfferMenuForPlayer(uint16_t teamNumber, uint16_t playerOrdinal);
-extern uint16_t GetRemainingTransferPoolSlots(void);
-extern int16_t FindPlayerOnTransferMarket(uint16_t playerId);
-extern void    AddPlayerToTransferMarket(uint16_t playerId);
 extern uint8_t *GetPlayer(uint16_t teamNumber, uint16_t playerIndex);
 extern uint16_t _gameType, _isNationalSelector, _selTeamNumber, _transferCompleted;
-extern uint16_t _numPlayersOnTransferMarket, _careerNumPlayers;
+extern uint16_t _careerNumPlayers;
 extern uint8_t  _nationalTeamNationality;
 extern uint16_t _careerUnavailablePlayerList[], _careerUnavailablePlayerLookupTable[];
 
@@ -191,9 +189,6 @@ int32_t ModApi_ListPlayer(uint16_t slot)
     if ((uint8_t)pf->playerName[0] == 0xFF)
         return -1;
     if (FindPlayerOnTransferMarket(slot) == 0)
-        return 1;                   /* (listed already: the game's own add does not check) */
-    if (_numPlayersOnTransferMarket >= _careerParams.transfer_list_capacity)
-        return -1;
-    AddPlayerToTransferMarket(slot);
-    return 0;
+        return 1;
+    return AddPlayerToTransferMarket(slot) ? 0 : -1;
 }

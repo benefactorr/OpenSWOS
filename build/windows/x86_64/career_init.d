@@ -1,18 +1,21 @@
 build/windows/x86_64/career_init.o: src/career_init.c \
- include/swos_platform.h include/modern_career_runtime.h \
- include/modern_career_roster.h include/modern_world.h \
- include/modern_roster.h include/game_types.h include/swos_types.h \
- include/endian_helpers.h include/modern_season.h \
- include/modern_national.h include/career_autopilot.h \
- include/menu_dialog.h include/panic.h include/swos_io.h \
- include/swos_fixed_team_name.h include/game_types.h \
- include/career_season.h include/league_playoffs.h \
+ include/swos_platform.h include/career_status.h include/game_types.h \
+ include/swos_types.h include/endian_helpers.h include/career_cards.h \
+ include/manager_career.h include/transfer_market.h include/menu_system.h \
+ include/modern_career_runtime.h include/modern_career_roster.h \
+ include/modern_world.h include/modern_roster.h src/player_profile.h \
+ include/game_types.h include/mjson.h include/swos_io.h \
+ include/menu_system.h include/modern_roster.h include/job_offers.h \
+ include/modern_season.h include/modern_national.h include/teams.h \
+ include/career_autopilot.h include/menu_dialog.h include/panic.h \
+ include/swos_io.h include/swos_fixed_team_name.h include/career_season.h \
+ include/league_playoffs.h \
  include/../third_party/swos-competition-engine/rules/swosrules.h \
  include/uefa_coef.h include/world_conti.h include/conti_season.h \
  include/states.h include/comp_identity.h include/endian_helpers.h \
- include/menu_system.h include/input_text.h include/save_format_json.h \
- include/random.h include/string_utils.h include/auto_skip_debug.h \
- include/career_params.h include/career_capacity.h include/mod_hooks.h \
+ include/input_text.h include/save_format_json.h include/random.h \
+ include/string_utils.h include/auto_skip_debug.h include/career_params.h \
+ include/career_capacity.h include/mod_hooks.h \
  C:/msys64/mingw32/include/SDL2/SDL.h \
  C:/msys64/mingw32/include/SDL2/SDL_main.h \
  C:/msys64/mingw32/include/SDL2/SDL_stdinc.h \
@@ -66,21 +69,33 @@ build/windows/x86_64/career_init.o: src/career_init.c \
  include/team_pool.h include/world.h include/world_playoff.h \
  include/world_winners.h include/world_cups.h include/world_cupd.h
 include/swos_platform.h:
+include/career_status.h:
+include/game_types.h:
+include/swos_types.h:
+include/endian_helpers.h:
+include/career_cards.h:
+include/manager_career.h:
+include/transfer_market.h:
+include/menu_system.h:
 include/modern_career_runtime.h:
 include/modern_career_roster.h:
 include/modern_world.h:
 include/modern_roster.h:
+src/player_profile.h:
 include/game_types.h:
-include/swos_types.h:
-include/endian_helpers.h:
+include/mjson.h:
+include/swos_io.h:
+include/menu_system.h:
+include/modern_roster.h:
+include/job_offers.h:
 include/modern_season.h:
 include/modern_national.h:
+include/teams.h:
 include/career_autopilot.h:
 include/menu_dialog.h:
 include/panic.h:
 include/swos_io.h:
 include/swos_fixed_team_name.h:
-include/game_types.h:
 include/career_season.h:
 include/league_playoffs.h:
 include/../third_party/swos-competition-engine/rules/swosrules.h:
@@ -90,7 +105,6 @@ include/conti_season.h:
 include/states.h:
 include/comp_identity.h:
 include/endian_helpers.h:
-include/menu_system.h:
 include/input_text.h:
 include/save_format_json.h:
 include/random.h:

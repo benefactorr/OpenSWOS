@@ -10,6 +10,12 @@
  * per pixel into the streaming SDL texture.
  */
 
+#include "portrait_menu.h"
+#include <math.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include "credits_menu.h"
 #include <stdint.h>
 #include "project_identity.h"
 #include "platform_sdl.h"
@@ -647,6 +653,145 @@ static void apply_picture_scaling(void)
                                        (float)oh / (float)_screen_height);
 }
 
+#ifdef SWOS_NATIVE_PORTRAIT
+#ifdef SWOS_ANDROID_BUILD
+static Uint32 s_rawFingerEvent;
+static int s_portraitExportRequested;
+#endif
+static SDL_atomic_t s_portraitActive;
+static int s_portraitHeight;
+static const uint8_t *s_portraitPixels;
+static SDL_Texture *s_portraitTexture;
+static uint32_t s_portraitArgb[PORTRAIT_MENU_WIDTH * PORTRAIT_MENU_MAX_HEIGHT];
+static uintptr_t s_presentationMenu;
+static int s_menuSupportsPortrait;
+static int s_presentationDirty = 1;
+static int s_presentedW, s_presentedH;
+static float s_portraitViewport[4];
+extern PlatformInitOptions *g_arcadeOpts;
+extern void MenuMouse_CancelTouch(void);
+extern int Mobile_SetMenuPortrait(int portrait);
+
+int Platform_PortraitMenuActive(void)
+{
+    return SDL_AtomicGet(&s_portraitActive);
+}
+
+int Platform_PortraitMenuPreferred(void)
+{
+#ifdef SWOS_ANDROID_BUILD
+    return g_arcadeOpts && g_arcadeOpts->menu_portrait;
+#else
+    return g_portraitEditorPath != NULL;
+#endif
+}
+
+static int orientation_logging(void)
+{
+#ifdef SWOS_ANDROID_BUILD
+    return g_arcadeOpts && g_arcadeOpts->menu_orientation_log;
+#else
+    return 0;
+#endif
+}
+
+static void portrait_output_size(int *w, int *h)
+{
+    *w = *h = 0;
+    if (s_gpu)
+        GpuPresent_OutputSize(w, h);
+    else if (s_renderer)
+        SDL_GetRendererOutputSize(s_renderer, w, h);
+}
+
+int Platform_PortraitMenuHeight(void)
+{
+    int w, h;
+    portrait_output_size(&w, &h);
+    if (w <= 0 || h <= 0)
+        return s_portraitHeight ? s_portraitHeight : PORTRAIT_MENU_MIN_HEIGHT;
+    int logicalHeight = (h * PORTRAIT_MENU_WIDTH + w / 2) / w;
+    if (logicalHeight < PORTRAIT_MENU_MIN_HEIGHT)
+        return PORTRAIT_MENU_MIN_HEIGHT;
+    if (logicalHeight > PORTRAIT_MENU_MAX_HEIGHT)
+        return PORTRAIT_MENU_MAX_HEIGHT;
+    return logicalHeight;
+}
+
+void Platform_SetMenuPresentation(uintptr_t menu, int supportsPortrait, int height)
+{
+    const int active = height > 0;
+    const int wasActive = SDL_AtomicGet(&s_portraitActive);
+    if (menu != s_presentationMenu || height != s_portraitHeight ||
+        supportsPortrait != s_menuSupportsPortrait) {
+#ifdef SWOS_ANDROID_BUILD
+        MenuMouse_CancelTouch();
+#endif
+        s_presentationDirty = 1;
+    }
+    s_presentationMenu = menu;
+    s_menuSupportsPortrait = supportsPortrait;
+    s_portraitHeight = height;
+    if (active == wasActive)
+        return;
+
+    SDL_LockMutex(s_render_mtx);
+    SDL_AtomicSet(&s_portraitActive, active);
+    s_portraitPixels = NULL;
+    s_presentedW = s_presentedH = 0;
+    if (s_renderer) {
+        if (active) {
+            SDL_RenderSetLogicalSize(s_renderer, 0, 0);
+            SDL_RenderSetScale(s_renderer, 1, 1);
+            SDL_RenderSetViewport(s_renderer, NULL);
+        } else {
+            apply_picture_scaling();
+        }
+    }
+    SDL_UnlockMutex(s_render_mtx);
+#ifdef SWOS_ANDROID_BUILD
+    const int posted = Mobile_SetMenuPortrait(active);
+    if (orientation_logging())
+        fprintf(stderr, "[menu orientation] request=%s posted=%d menu=%p\n",
+                active ? "portrait" : "landscape", posted, (void *)menu);
+#endif
+}
+
+void Platform_PublishPortraitMenu(const uint8_t *pixels)
+{
+    s_portraitPixels = pixels;
+}
+
+static int portrait_point(float u, float v, int *x, int *y)
+{
+    int w, h;
+    portrait_output_size(&w, &h);
+    if (w != s_presentedW || h != s_presentedH || w <= 0 || h <= 0)
+        return -1;
+    const float *r = s_portraitViewport;
+    const float px = u * w - r[0], py = v * h - r[1];
+    if (px < 0 || py < 0 || px >= r[2] || py >= r[3])
+        return -1;
+    *x = (int)(px * PORTRAIT_MENU_WIDTH / r[2]);
+    *y = (int)(py * s_portraitHeight / r[3]);
+    return 0;
+}
+
+#ifdef SWOS_ANDROID_BUILD
+/* SDL's renderer event watcher clamps finger coordinates to its logical viewport.
+ * Keep Android's window-normalized coordinates through the queue for both consumers. */
+static int SDLCALL preserve_android_finger(void *unused, SDL_Event *event)
+{
+    (void)unused;
+    if (event->type == SDL_FINGERDOWN || event->type == SDL_FINGERUP ||
+        event->type == SDL_FINGERMOTION)
+        event->type = s_rawFingerEvent + event->type - SDL_FINGERDOWN;
+    return 1;
+}
+#endif
+
+#endif
+
 int Platform_Init(const PlatformInitOptions *opts)
 {
     int win_scale = opts ? opts->win_scale : 1;
@@ -806,6 +951,27 @@ int Platform_Init(const PlatformInitOptions *opts)
         }
 #endif
     }
+#ifdef _WIN32
+    if (g_portraitEditorPath) {
+        SDL_Rect usable;
+        client_w = 420;
+        client_h = 880;
+        if (SDL_GetDisplayUsableBounds(screen, &usable) == 0) {
+            if (usable.w > 40 && client_w > usable.w - 40)
+                client_w = usable.w - 40;
+            if (usable.h > 80 && client_h > usable.h - 80)
+                client_h = usable.h - 80;
+        }
+        pinned = 1;
+        s_pinned_w = client_w;
+        s_pinned_h = client_h;
+    }
+#endif
+#ifdef SWOS_ANDROID_BUILD
+    s_rawFingerEvent = SDL_RegisterEvents(3);
+    if (s_rawFingerEvent != (Uint32)-1)
+        SDL_SetEventFilter(preserve_android_finger, NULL);
+#endif
     s_window = SDL_CreateWindow(
         s_title,
         SDL_WINDOWPOS_CENTERED_DISPLAY(screen),
@@ -1088,7 +1254,10 @@ int Platform_Init(const PlatformInitOptions *opts)
     s_stretch = opts && opts->widescreen == 2;
     apply_picture_scaling();
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    SDL_EventState(SDL_MOUSEMOTION, SDL_DISABLE);
+#ifdef _WIN32
+    if (!g_portraitEditorPath)
+#endif
+        SDL_EventState(SDL_MOUSEMOTION, SDL_DISABLE);
 
     s_tex_idx = 0;
     for (int ti = 0; ti < PLATFORM_TEX_RING && !s_gpu; ti++) {
@@ -1198,6 +1367,9 @@ void Platform_Shutdown(void)
     for (int ti = 0; ti < PLATFORM_TEX_RING; ti++)
         if (s_textures[ti]) { SDL_DestroyTexture(s_textures[ti]); s_textures[ti] = NULL; }
     if (s_scale_target) { SDL_DestroyTexture(s_scale_target); s_scale_target = NULL; s_scale_n = 0; }
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (s_portraitTexture) { SDL_DestroyTexture(s_portraitTexture); s_portraitTexture = NULL; }
+#endif
     CrtEffects_Shutdown();
     if (s_gpu) { GpuPresent_Shutdown(); s_gpu = 0; }
     if (s_frame_rgba) { SDL_free(s_frame_rgba); s_frame_rgba = NULL; }
@@ -1317,10 +1489,27 @@ void Platform_SetFullscreenMode(PlatformFullscreenMode mode)
 #endif
 }
 
+static int Platform_OutputToPicture(float ox, float oy, float px, float py,
+                                    float pw, float ph, int *x, int *y)
+{
+    if (pw <= 0 || ph <= 0 || !(ox >= px && oy >= py && ox < px + pw && oy < py + ph))
+        return -1;
+    *x = (int)((ox - px) / pw * _screen_width);
+    *y = (int)((oy - py) / ph * _screen_height);
+    return *x < _screen_width && *y < _screen_height ? 0 : -1;
+}
+
 /* The picture's pixel under the window's point wx, wy (the letterbox and the scaling undone,
  * as SDL draws the picture): 0 when it is on the picture (menu_mouse.c). */
 int Platform_MouseToPicture(int wx, int wy, int *x, int *y)
 {
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (SDL_AtomicGet(&s_portraitActive)) {
+        int w, h;
+        SDL_GetWindowSize(s_window, &w, &h);
+        return w > 0 && h > 0 ? portrait_point((float)wx / w, (float)wy / h, x, y) : -1;
+    }
+#endif
     if (s_gpu) {        /* the window's point -> the drawable's -> the picture's (gpu_present.c) */
         int ww = 0, wh = 0, dw = 0, dh = 0;
         float px, py, pw, ph;
@@ -1329,11 +1518,8 @@ int Platform_MouseToPicture(int wx, int wy, int *x, int *y)
         GpuPresent_PictureRect(&px, &py, &pw, &ph);
         if (ww <= 0 || wh <= 0 || pw <= 0.0f || ph <= 0.0f)
             return -1;
-        const float fx = ((float)wx * dw / ww - px) / pw * _screen_width;
-        const float fy = ((float)wy * dh / wh - py) / ph * _screen_height;
-        *x = (int)SDL_floorf(fx);
-        *y = (int)SDL_floorf(fy);
-        return fx >= 0.0f && fy >= 0.0f && *x < _screen_width && *y < _screen_height ? 0 : -1;
+        return Platform_OutputToPicture((float)wx * dw / ww, (float)wy * dh / wh,
+                                        px, py, pw, ph, x, y);
     }
 #if SDL_VERSION_ATLEAST(2, 0, 18)
     float lx, ly;
@@ -1981,6 +2167,51 @@ static void maybe_dump_frame(const uint32_t *argb)
 /* The phones' on-screen controls (src/touch_controls.c): an event, with the output's size. */
 extern void TouchControls_HandleEvent(const SDL_Event *e, int w, int h);
 extern void TouchControls_Draw(void);
+#ifdef SWOS_ANDROID_BUILD
+extern int32_t GameLoop_MatchRunning(void);
+extern int EscConfirm_Showing(void);
+extern volatile uint16_t _gTextInputActive;
+extern void MenuMouse_Touch(const SDL_TouchFingerEvent *finger, int x, int y, int inside);
+extern void MenuMouse_TouchTick(void);
+extern void MenuMouse_Back(void);
+extern void TouchControls_ReleaseAll(void);
+
+static int android_match_controls(void)
+{
+    return GameLoop_MatchRunning() && !_gTextInputActive && !EscConfirm_Showing();
+}
+
+static void android_sync_touch_mode(void)
+{
+    static int wasMatch;
+    const int match = android_match_controls();
+    if (match != wasMatch) {
+        TouchControls_ReleaseAll();
+        MenuMouse_CancelTouch();
+        wasMatch = match;
+    }
+}
+
+static int android_finger_to_picture(float u, float v, int *x, int *y)
+{
+    if (!s_window || !(u >= 0 && u < 1 && v >= 0 && v < 1))
+        return 0;
+    if (SDL_AtomicGet(&s_portraitActive))
+        return portrait_point(u, v, x, y) == 0;
+    if (s_gpu) {
+        float px, py, pw, ph;
+        int w, h;
+        GpuPresent_OutputSize(&w, &h);
+        GpuPresent_PictureRect(&px, &py, &pw, &ph);
+        return Platform_OutputToPicture(u * w, v * h, px, py, pw, ph, x, y) == 0;
+    }
+    int w, h;
+    SDL_GetWindowSize(s_window, &w, &h);
+    return w > 0 && h > 0 &&
+           Platform_MouseToPicture((int)(u * w), (int)(v * h), x, y) == 0;
+}
+#endif
+
 static void touch_event(const SDL_Event *e)
 {
     int w = 0, h = 0;
@@ -1992,7 +2223,19 @@ static void touch_event(const SDL_Event *e)
 static void pump_events_any_thread(void)
 {
     SDL_Event ev;
+#ifdef SWOS_ANDROID_BUILD
+    android_sync_touch_mode();
+#endif
     while (SDL_PollEvent(&ev)) {
+#ifdef _WIN32
+        if (g_portraitEditorPath && PortraitEditor_Event(s_window, &ev))
+            continue;
+#endif
+#ifdef SWOS_ANDROID_BUILD
+        if (s_rawFingerEvent != (Uint32)-1 && ev.type >= s_rawFingerEvent &&
+            ev.type - s_rawFingerEvent < 3)
+            ev.type = SDL_FINGERDOWN + ev.type - s_rawFingerEvent;
+#endif
         /* An online match's chat: TAB, F3, the quick keys, and everything typed into an open
          * line -- the game never sees those (src/match_chat.c). */
         if ((ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP || ev.type == SDL_TEXTINPUT ||
@@ -2013,6 +2256,10 @@ static void pump_events_any_thread(void)
             { extern void MenuMouse_Event(const SDL_Event *e); MenuMouse_Event(&ev); }
             break;
         case SDL_QUIT:
+#ifdef _WIN32
+            if (g_portraitEditorPath && !PortraitEditor_ConfirmClose())
+                break;
+#endif
             Platform_RequestQuit();
             /* Hide the window immediately so the main-menu unwind
              * after a mid-match X-press happens off-screen instead
@@ -2026,7 +2273,35 @@ static void pump_events_any_thread(void)
              * click while the game loop unwinds. */
             AudioSDL_PauseAndClear();
             break;
+#ifdef SWOS_ANDROID_BUILD
+        case SDL_RENDER_DEVICE_RESET:
+        case SDL_RENDER_TARGETS_RESET:
+            if (s_portraitTexture) {
+                SDL_DestroyTexture(s_portraitTexture);
+                s_portraitTexture = NULL;
+            }
+            s_presentationDirty = 1;
+            MenuMouse_CancelTouch();
+            if (orientation_logging())
+                fprintf(stderr, "[menu orientation] SDL renderer reset (%u)\n", ev.type);
+            break;
+        case SDL_APP_DIDENTERFOREGROUND:
+            s_presentationDirty = 1;
+            if (orientation_logging())
+                fprintf(stderr, "[menu orientation] SDL foreground\n");
+            break;
+#endif
         case SDL_WINDOWEVENT:
+#ifdef SWOS_ANDROID_BUILD
+            if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                ev.window.event == SDL_WINDOWEVENT_RESIZED) {
+                MenuMouse_CancelTouch();
+                s_presentationDirty = 1;
+                s_presentedW = s_presentedH = 0;
+                if (orientation_logging())
+                    fprintf(stderr, "[menu orientation] SDL surface size=%dx%d\n", ev.window.data1, ev.window.data2);
+            }
+#endif
             check_display();                /* (another monitor: its shape, its refresh) */
             auto_centre(ev.window.event);   /* ([video] auto_centering) */
             if (ev.window.event == SDL_WINDOWEVENT_CLOSE) {
@@ -2046,6 +2321,9 @@ static void pump_events_any_thread(void)
 #ifdef SWOS_MOBILE_BUILD
                 /* (and a finger whose lift went to a message box or the system) */
                 { extern void TouchControls_ReleaseAll(void); TouchControls_ReleaseAll(); }
+#ifdef SWOS_ANDROID_BUILD
+                MenuMouse_CancelTouch();
+#endif
 #endif
             } else if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                 /* Defence-in-depth: also clear on regain in case any
@@ -2055,6 +2333,22 @@ static void pump_events_any_thread(void)
             }
             break;
         case SDL_KEYDOWN:
+#ifdef SWOS_ANDROID_BUILD
+            if (ev.key.keysym.sym == SDLK_AC_BACK && !android_match_controls() && !_gTextInputActive) {
+                extern int32_t Menu_IsMainMenu(void);
+                if (Platform_PortraitMenuActive() && Menu_IsMainMenu()) {
+                    if (!ev.key.repeat) {
+                        s_portraitExportRequested = 1;
+                        PortraitOverrides_RequestReport();
+                    }
+                    break;
+                } else {
+                    if (!ev.key.repeat)
+                        MenuMouse_Back();
+                    break;
+                }
+            }
+#endif
             /* ESC at the top-level main menu quits the game; everywhere
              * else it stays passed through to the menu/game-loop layer
              * (in-game pause/end-match menu, sub-menus' EXIT, etc.). */
@@ -2179,16 +2473,45 @@ static void pump_events_any_thread(void)
         case SDL_FINGERDOWN:
         case SDL_FINGERMOTION:
         case SDL_FINGERUP:
+#ifdef SWOS_ANDROID_BUILD
+            if (ev.tfinger.touchId == (SDL_TouchID)SDL_MOUSE_TOUCHID)
+                break;
+            extern void EscConfirm_Touch(int x, int y);
+            if (EscConfirm_Showing()) {
+                int x, y;
+                if (ev.type == SDL_FINGERDOWN &&
+                    android_finger_to_picture(ev.tfinger.x, ev.tfinger.y, &x, &y))
+                    EscConfirm_Touch(x, y);
+                break;
+            }
+            if (!android_match_controls()) {
+                if (!_gTextInputActive) {
+                    int x = 0, y = 0;
+                    const int inside = android_finger_to_picture(ev.tfinger.x, ev.tfinger.y, &x, &y);
+                    MenuMouse_Touch(&ev.tfinger, x, y, inside);
+                } else {
+                    MenuMouse_CancelTouch();
+                }
+                break;
+            }
+#endif
             touch_event(&ev);
             break;
         case SDL_APP_WILLENTERBACKGROUND:   /* (the app sent away: no lift comes for a held finger) */
             { extern void TouchControls_ReleaseAll(void); TouchControls_ReleaseAll(); }
+#ifdef SWOS_ANDROID_BUILD
+            MenuMouse_CancelTouch();
+#endif
             break;
 #endif
         default:
             break;
         }
     }
+#ifdef SWOS_ANDROID_BUILD
+    if (!android_match_controls() && !_gTextInputActive)
+        MenuMouse_TouchTick();
+#endif
     MatchChat_Tick();                   /* (the repeats of a chat line just sent) */
     InputSDL_PostFrame();
 }
@@ -2205,11 +2528,13 @@ static void pump_quit_only(void)
         Platform_RequestQuit();
         AudioSDL_PauseAndClear();
     }
+#ifndef SWOS_ANDROID_BUILD
     while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT,
                           SDL_WINDOWEVENT, SDL_WINDOWEVENT) > 0) {
         if (ev.window.event == SDL_WINDOWEVENT_CLOSE)
             Platform_RequestQuit();
     }
+#endif
 }
 
 /* ---- Sub-pixel scroll presentation ---------------------------------------
@@ -2531,7 +2856,12 @@ static void draw_overlays(void)
     { extern void OnlineMenus_DrawOverlay(void); OnlineMenus_DrawOverlay(); }   /* (the lobby's chat) */
     { extern void CreditsMenu_DrawOverlay(void); CreditsMenu_DrawOverlay(); }   /* (FULL CREDITS' scrolling text) */
 #ifdef SWOS_MOBILE_BUILD
-    TouchControls_Draw();            /* (the phones' on-screen controls, over everything) */
+#ifdef SWOS_ANDROID_BUILD
+    if (android_match_controls())
+        TouchControls_Draw();
+#else
+    TouchControls_Draw();
+#endif
 #endif
 }
 
@@ -2690,6 +3020,240 @@ static void frame_captures(uint32_t *fb, int pump_full)
     }
 }
 
+#ifdef SWOS_NATIVE_PORTRAIT
+static void log_menu_presentation(int w, int h, int lw, int lh, float x, float y, float vw, float vh)
+{
+    if (!s_presentationDirty || !orientation_logging() || lw <= 0 || lh <= 0)
+        return;
+    SDL_DisplayMode mode = {0};
+    const int display = SDL_GetWindowDisplayIndex(s_window);
+    if (display >= 0)
+        SDL_GetCurrentDisplayMode(display, &mode);
+    fprintf(stderr, "[menu orientation] display=%dx%d surface=%dx%d logical=%dx%d "
+            "preferred=%s active=%s surface_orientation=%s menu=%p supports_portrait=%d "
+            "scale=%.3fx%.3f viewport=%.0f,%.0f %.0fx%.0f\n",
+            mode.w, mode.h, w, h, lw, lh,
+            Platform_PortraitMenuPreferred() ? "portrait" : "classic",
+            s_portraitHeight ? "portrait" : "classic", h > w ? "portrait" : "landscape",
+            (void *)s_presentationMenu, s_menuSupportsPortrait, vw / lw, vh / lh, x, y, vw, vh);
+    s_presentationDirty = 0;
+}
+
+static void log_classic_presentation(void)
+{
+    if (!s_presentationDirty || !orientation_logging())
+        return;
+    int w, h;
+    portrait_output_size(&w, &h);
+    if (w <= 0 || h <= 0)
+        return;
+    float x, y, vw, vh;
+    if (s_gpu) {
+        GpuPresent_PictureRect(&x, &y, &vw, &vh);
+    } else {
+        SDL_Rect r;
+        float sx, sy;
+        SDL_RenderGetViewport(s_renderer, &r);
+        SDL_RenderGetScale(s_renderer, &sx, &sy);
+        x = r.x * sx; y = r.y * sy; vw = r.w * sx; vh = r.h * sy;
+    }
+    log_menu_presentation(w, h, _screen_width, _screen_height, x, y, vw, vh);
+}
+
+static int capture_portrait_canvas(int w, int h)
+{
+    char path[1024], temporary[1024];
+#ifdef _WIN32
+    if (!g_portraitCapturePath ||
+        snprintf(path, sizeof path, "%s", g_portraitCapturePath) >= (int)sizeof path ||
+        snprintf(temporary, sizeof temporary, "%s.tmp", path) >= (int)sizeof temporary)
+        return 0;
+#else
+    const char *files = SDL_AndroidGetInternalStoragePath();
+    if (!files || snprintf(path, sizeof path, "%s/portrait-frame.png", files) >= (int)sizeof path ||
+        snprintf(temporary, sizeof temporary, "%s/portrait-frame.tmp", files) >= (int)sizeof temporary)
+        return 0;
+#endif
+    /* The presenter consumes numeric ARGB. PNG consumes RGBA bytes. */
+    for (int i = 0; i < w * h; i++) {
+        const uint32_t argb = s_portraitArgb[i];
+        uint8_t *rgba = (uint8_t *)&s_portraitArgb[i];
+        rgba[0] = argb >> 16;
+        rgba[1] = argb >> 8;
+        rgba[2] = argb;
+        rgba[3] = 255;
+    }
+    if (!stbi_write_png(temporary, w, h, 4, s_portraitArgb, w * 4))
+        return 0;
+#ifdef _WIN32
+    return MoveFileExA(temporary, path, MOVEFILE_REPLACE_EXISTING);
+#else
+    return rename(temporary, path) == 0;
+#endif
+}
+
+static void render_portrait_menu(void)
+{
+    int w, h;
+    portrait_output_size(&w, &h);
+    if (!s_portraitPixels || w <= 0 || h <= 0)
+        return;
+    const int lw = PORTRAIT_MENU_WIDTH, lh = s_portraitHeight;
+    float scale = fminf((float)w / lw, (float)h / lh);
+#ifdef _WIN32
+    if (g_portraitEditorPath && PortraitEditor_PixelZoom() && scale > 1.0f)
+        scale = 1.0f;
+#endif
+    SDL_Rect r = {0, 0, (int)(lw * scale + 0.0001f), (int)(lh * scale + 0.0001f)};
+    r.x = (w - r.w) / 2;
+    r.y = (h - r.h) / 2;
+    if (r.w <= 0 || r.h <= 0)
+        return;
+
+    refresh_palette_from_copper();
+    uint32_t rgba[256];
+    for (int i = 0; i < 256; i++) {
+        const SDL_Color c = s_palette[i];
+        rgba[i] = 0xff000000u | ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b;
+    }
+    for (int i = 0; i < lw * lh; i++)
+        s_portraitArgb[i] = rgba[s_portraitPixels[i]];
+
+    float viewport[] = {r.x, r.y, r.w, r.h};
+    if (s_gpu) {
+        const GpuFrame frame = {.argb = s_portraitArgb, .w = lw, .h = lh, .palette = s_palette};
+        if (!GpuPresent_Begin(&frame, NULL))
+            return;
+        GpuPresent_PictureRect(&viewport[0], &viewport[1], &viewport[2], &viewport[3]);
+        Gfx_BeginFrame();
+        CreditsMenu_DrawOverlay();
+        Gfx_EndFrame();
+        capture_presented_frame();
+        GpuPresent_End();
+    } else {
+        if (!s_portraitTexture) {
+            s_portraitTexture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_ARGB8888,
+                SDL_TEXTUREACCESS_STREAMING, lw, PORTRAIT_MENU_MAX_HEIGHT);
+            if (!s_portraitTexture) {
+                fprintf(stderr, "[menu orientation] portrait texture: %s\n", SDL_GetError());
+                return;
+            }
+            SDL_SetTextureScaleMode(s_portraitTexture, SDL_ScaleModeNearest);
+        }
+        const SDL_Rect source = {0, 0, lw, lh};
+        if (SDL_UpdateTexture(s_portraitTexture, &source, s_portraitArgb, lw * 4) < 0)
+            return;
+        SDL_SetRenderDrawColor(s_renderer, 0, 0, 0, 255);
+        SDL_RenderClear(s_renderer);
+        SDL_RenderCopy(s_renderer, s_portraitTexture, &source, &r);
+#ifdef _WIN32
+        int selection[4];
+        for (unsigned i = 0; g_portraitEditorPath && i < 512; i++) {
+            if (!PortraitEditor_Selection(s_window, i, selection))
+                continue;
+            SDL_Rect box = {
+                r.x + selection[0] * r.w / lw, r.y + selection[1] * r.h / lh,
+                selection[2] * r.w / lw, selection[3] * r.h / lh
+            };
+            SDL_RenderSetClipRect(s_renderer, &r);
+            SDL_SetRenderDrawColor(s_renderer, 255, 243, 114, 255);
+            SDL_RenderDrawRect(s_renderer, &box);
+            SDL_RenderSetClipRect(s_renderer, NULL);
+        }
+#endif
+        Gfx_BeginFrame();
+        CreditsMenu_DrawOverlay();
+        Gfx_EndFrame();
+        capture_presented_frame();
+        SDL_RenderPresent(s_renderer);
+    }
+    if (w != s_presentedW || h != s_presentedH)
+        s_presentationDirty = 1;
+    s_presentedW = w;
+    s_presentedH = h;
+    memcpy(s_portraitViewport, viewport, sizeof viewport);
+#ifdef _WIN32
+    static int portraitFrames;
+    if (portraitFrames < 15) portraitFrames++;
+    if (g_portraitCapturePath && portraitFrames == 15 && PortraitOverrides_ReportPending()) {
+        if (capture_portrait_canvas(lw, lh))
+            PortraitOverrides_Presented(w, h, viewport, 1);
+    }
+#endif
+#ifdef SWOS_ANDROID_BUILD
+    if (h > w && PortraitOverrides_ReportPending()) {
+        int frameReady = 0;
+        int capture = s_portraitExportRequested;
+#ifdef SWOS_PORTRAIT_DEV
+        capture = 1;
+#endif
+        if (capture)
+            frameReady = capture_portrait_canvas(lw, lh);
+        if (s_portraitExportRequested) {
+            char path[1024];
+            const char *files = SDL_AndroidGetInternalStoragePath();
+            const int success = frameReady && files &&
+                snprintf(path, sizeof path, "%s/portrait-geometry.txt", files) < (int)sizeof path &&
+                PortraitOverrides_WriteReport(path, w, h, viewport);
+            s_portraitExportRequested = 0;
+            Mobile_PortraitExportDialog(success);
+        }
+        PortraitOverrides_Presented(w, h, viewport, frameReady);
+    }
+#endif
+    log_menu_presentation(w, h, lw, lh, viewport[0], viewport[1], viewport[2], viewport[3]);
+}
+#endif
+
+#ifdef _WIN32
+/* Replay native SDL events for repeatable editor QA. Coordinates are window pixels. */
+static void portrait_replay_input(void)
+{
+    static FILE *script;
+    static int initialized, frame, when, first, second;
+    static char kind[16];
+    if (!initialized) {
+        initialized = 1;
+        const char *path = getenv("SWOS_PORTRAIT_INPUT");
+        script = path ? fopen(path, "rb") : NULL;
+        when = -1;
+    }
+    if (!script || !s_presentedW)
+        return;
+    frame++;
+    for (;;) {
+        if (when < 0 && fscanf(script, "%d %15s %d %d", &when, kind, &first, &second) != 4) {
+            fclose(script);
+            script = NULL;
+            return;
+        }
+        if (when > frame)
+            return;
+        SDL_Event ev = {0};
+        if (!strcmp(kind, "move")) {
+            ev.type = SDL_MOUSEMOTION;
+            ev.motion.which = PORTRAIT_REPLAY_MOUSE;
+            ev.motion.x = first;
+            ev.motion.y = second;
+        } else if (!strcmp(kind, "key")) {
+            ev.type = SDL_KEYDOWN;
+            ev.key.keysym.sym = first;
+            ev.key.keysym.mod = second;
+        } else if (!strcmp(kind, "quit")) {
+            ev.type = SDL_QUIT;
+        } else {
+            ev.type = !strcmp(kind, "up") ? SDL_MOUSEBUTTONUP : SDL_MOUSEBUTTONDOWN;
+            ev.button.which = PORTRAIT_REPLAY_MOUSE;
+            ev.button.button = !strcmp(kind, "right") ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+            ev.button.x = first;
+            ev.button.y = second;
+        }
+        SDL_PushEvent(&ev);
+        when = -1;
+    }
+}
+#endif
+
 static void render_frame_impl(int pump_full)
 {
     /* SDL_PollEvent -> SDL_PumpEvents pulls from the OS window message queue, which on
@@ -2699,6 +3263,10 @@ static void render_frame_impl(int pump_full)
      * QUIT/WINDOW events (pump_quit_only / SDL_PeepEvents, thread-safe). Doing the full pump
      * from the worker deadlocks the main thread; an F12 screenshot (which holds s_render_mtx
      * across the blocking PNG file write, stalling main past 60ms) was the reliable trigger. */
+#ifdef _WIN32
+    if (pump_full && g_portraitEditorPath)
+        portrait_replay_input();
+#endif
     if (pump_full)
         pump_events_any_thread();
     else
@@ -2714,15 +3282,34 @@ static void render_frame_impl(int pump_full)
     AudioSDL_Tick();
 #endif
 
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (SDL_AtomicGet(&s_portraitActive)) {
+        if (pump_full) {
+            SDL_LockMutex(s_render_mtx);
+            render_portrait_menu();
+            SDL_UnlockMutex(s_render_mtx);
+        }
+        return;
+    }
+#endif
     if (s_gpu) {
         if (pump_full && s_frame_skip_now) return;
         render_frame_gpu(pump_full);
+#ifdef SWOS_ANDROID_BUILD
+        if (pump_full) log_classic_presentation();
+#endif
         return;
     }
     if (!s_renderer || !s_textures[0]) return;
     if (pump_full && s_frame_skip_now) return;
 
     SDL_LockMutex(s_render_mtx);
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (!pump_full && SDL_AtomicGet(&s_portraitActive)) {
+        SDL_UnlockMutex(s_render_mtx);
+        return;
+    }
+#endif
 
     /* Upload into the next texture in the ring (not the one the GPU is still
      * sampling from a recent frame) — see the s_textures[] comment. */
@@ -2792,6 +3379,9 @@ static void render_frame_impl(int pump_full)
     draw_overlays();
     Gfx_EndFrame();
     capture_presented_frame();     /* after every draw, before the swap */
+#ifdef SWOS_ANDROID_BUILD
+    if (pump_full) log_classic_presentation();
+#endif
     SDL_RenderPresent(s_renderer);
 
     SDL_UnlockMutex(s_render_mtx);

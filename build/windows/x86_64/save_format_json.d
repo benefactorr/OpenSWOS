@@ -1,10 +1,12 @@
 build/windows/x86_64/save_format_json.o: src/save_format_json.c \
- include/swos_platform.h include/save_format_json.h include/swos_types.h \
- include/mjson.h include/swos_io.h include/game_types.h \
- include/endian_helpers.h include/endian_helpers.h include/world.h \
- include/team_pool.h include/world.h include/world_playoff.h \
- include/career_season.h include/game_types.h include/job_offers.h \
- include/menu_system.h include/file_io.h include/modern_career_runtime.h \
+ include/swos_platform.h include/career_status.h include/game_types.h \
+ include/swos_types.h include/endian_helpers.h include/career_cards.h \
+ include/save_format_json.h include/transfer_market.h \
+ include/menu_system.h include/modern_roster.h include/mjson.h \
+ include/swos_io.h include/game_types.h include/endian_helpers.h \
+ include/world.h include/team_pool.h include/world.h \
+ include/world_playoff.h include/career_season.h include/job_offers.h \
+ include/file_io.h include/modern_career_runtime.h \
  include/modern_career_roster.h include/modern_world.h \
  include/modern_roster.h include/world_winners.h include/uefa_coef.h \
  include/league_playoffs.h \
@@ -62,27 +64,32 @@ build/windows/x86_64/save_format_json.o: src/save_format_json.c \
  C:/msys64/mingw32/include/SDL2/SDL_timer.h \
  C:/msys64/mingw32/include/SDL2/SDL_version.h \
  C:/msys64/mingw32/include/SDL2/SDL_locale.h \
- C:/msys64/mingw32/include/SDL2/SDL_misc.h include/swos_types.h \
- include/swos_io.h include/team_db.h include/team_uuid.h \
- include/career_params.h include/career_capacity.h include/mods.h \
- include/national_teams.h src/swos_age_identity_log.h \
- src/swos_ai_identity_journal.h src/swos_identity_runtime.h
+ C:/msys64/mingw32/include/SDL2/SDL_misc.h include/manager_career.h \
+ include/swos_types.h include/swos_io.h include/team_db.h \
+ include/team_uuid.h include/career_params.h include/career_capacity.h \
+ include/mods.h include/national_teams.h src/swos_age_identity_log.h \
+ src/swos_ai_identity_journal.h src/swos_identity_runtime.h \
+ src/player_profile.h include/menu_system.h
 include/swos_platform.h:
-include/save_format_json.h:
+include/career_status.h:
+include/game_types.h:
 include/swos_types.h:
+include/endian_helpers.h:
+include/career_cards.h:
+include/save_format_json.h:
+include/transfer_market.h:
+include/menu_system.h:
+include/modern_roster.h:
 include/mjson.h:
 include/swos_io.h:
 include/game_types.h:
-include/endian_helpers.h:
 include/endian_helpers.h:
 include/world.h:
 include/team_pool.h:
 include/world.h:
 include/world_playoff.h:
 include/career_season.h:
-include/game_types.h:
 include/job_offers.h:
-include/menu_system.h:
 include/file_io.h:
 include/modern_career_runtime.h:
 include/modern_career_roster.h:
@@ -154,6 +161,7 @@ C:/msys64/mingw32/include/SDL2/SDL_timer.h:
 C:/msys64/mingw32/include/SDL2/SDL_version.h:
 C:/msys64/mingw32/include/SDL2/SDL_locale.h:
 C:/msys64/mingw32/include/SDL2/SDL_misc.h:
+include/manager_career.h:
 include/swos_types.h:
 include/swos_io.h:
 include/team_db.h:
@@ -165,3 +173,5 @@ include/national_teams.h:
 src/swos_age_identity_log.h:
 src/swos_ai_identity_journal.h:
 src/swos_identity_runtime.h:
+src/player_profile.h:
+include/menu_system.h:

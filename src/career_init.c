@@ -1,7 +1,13 @@
+#include "career_status.h"
+#include "manager_career.h"
+#include "transfer_market.h"
 #ifdef SWOS_SDL_BUILD
 #include "modern_career_runtime.h"
+#include "player_profile.h"
+#include "job_offers.h"
 #include "modern_season.h"
 #include "modern_national.h"
+#include "teams.h"
 #include "career_autopilot.h"
 #include "menu_dialog.h"
 #include <stdlib.h>
@@ -40,7 +46,6 @@
 #endif
 
 /* ---- External globals (all in SWOS2.s BSS) ---- */
-extern uint16_t _numPlayersOnTransferMarket;
 extern uint16_t _numForeignMarketPlayers2;
 extern uint16_t _transferMarketRandOffset0;
 extern uint16_t _transferMarketRandOffset1;
@@ -110,7 +115,7 @@ extern uint16_t _isNationalSelector;
 __attribute__((used, externally_visible))
 void Career_InitTransferMarketState(void)
 {
-    _numPlayersOnTransferMarket = 0;
+    Career_ClearTransferList();
     _numForeignMarketPlayers2 = 0;
     _transferMarketRandOffset1 = Rand2() & 0xF;
     _transferMarketRandOffset2 = Rand2() & 0xF;
@@ -453,6 +458,9 @@ extern TeamFileEx *GetTeamPointer(uint16_t teamId);
 __attribute__((used, externally_visible))
 void Career_InitializeSelectedTeamAndStartingBalance(uint16_t teamNumber, int32_t balance)
 {
+    extern uint16_t _teamSelectionKeyCacheIndex;
+    if (!ManagerSeasonDone && teamNumber != _selTeamNumber)
+        ManagerAppointmentDate = _teamSelectionKeyCacheIndex;
     _startingBalance = balance;
     _teamNoOfferAccepted = 0xFFFF;
     _stayingInOldClub = 0xFFFF;
@@ -511,7 +519,8 @@ extern uint16_t Rand2(void);
 __attribute__((used, externally_visible))
 void Career_ContinueToNextSeasonInitTeamAndFunds(uint16_t teamNumber, uint32_t baseFunds)
 {
-    _numPlayersOnTransferMarket = 0;
+    if (teamNumber != _selTeamNumber)
+        Career_ClearTransferList();
     _careerSeasonsCompleted++;
 
     if (_isNationalSelector == 0) {
@@ -714,6 +723,7 @@ __attribute__((used, externally_visible))
 void InitCareer(uint16_t teamNo)
 {
 #ifdef SWOS_SDL_BUILD
+    PlayerHistory_Reset();
     if (ModernRuntime_Enabled()) {
         ModernRuntime_Reset();
         loadModernCareerWorld(ModernWorld_Active());
@@ -747,6 +757,12 @@ void InitCareer(uint16_t teamNo)
 
     _sameNationalCallFlag = 0;
     _careerSeasonsCompleted = 0;
+    ManagerCareer_New(ManagerSetupAge);
+    ManagerSetupAge = MANAGER_DEFAULT_AGE;
+    CareerCards_Reset();
+#ifdef SWOS_SDL_BUILD
+    Career_ResetNationalOffers();
+#endif
     for (int i = 0; i < 4; i++)
         _boardConfidenceHistory[i] = 0;
     _boardConfidenceScore = 0;
@@ -785,6 +801,7 @@ void InitCareer(uint16_t teamNo)
 
     uint32_t balance = CalculateStartingBalance(teamNo);
     Career_InitializeSelectedTeamAndStartingBalance(teamNo, (int32_t)balance);
+    ManagerAppointmentDate = 0;
 
     _careerFileBuffer = 0;
 
@@ -843,7 +860,7 @@ enum { RETIREMENT_ROWS_PER_PAGE = 5 };
 typedef struct RetirementRow {
     char player[24];
     char replacement[24];
-    uint8_t age, position;
+    uint8_t age, positionAndFace;
 } RetirementRow;
 
 typedef struct RetirementNotice {
@@ -852,18 +869,19 @@ typedef struct RetirementNotice {
     size_t count, capacity;
     int national;
     char callups[MODERN_NATIONAL_SQUAD_SIZE][MODERN_ID_LEN];
+    uint8_t callupPositions[MODERN_NATIONAL_SQUAD_SIZE];
 } RetirementNotice;
 
 static void recordRetirement(const ModernRoster *club, const ModernRosterPlayer *retired,
                              const ModernRosterPlayer *replacement, void *context)
 {
     RetirementNotice *notice = context;
+    unsigned slot = 0;
     if (notice->national) {
-        unsigned i = 0;
-        while (i < MODERN_NATIONAL_SQUAD_SIZE &&
-               strcmp(notice->callups[i], retired->id))
-            ++i;
-        if (i == MODERN_NATIONAL_SQUAD_SIZE)
+        while (slot < MODERN_NATIONAL_SQUAD_SIZE &&
+               strcmp(notice->callups[slot], retired->id))
+            ++slot;
+        if (slot == MODERN_NATIONAL_SQUAD_SIZE)
             return;
     } else if (notice->club != club) {
         return;
@@ -876,7 +894,7 @@ static void recordRetirement(const ModernRoster *club, const ModernRosterPlayer 
     snprintf(row->replacement, sizeof row->replacement, "%.23s",
              (const char *)replacement->swos.playerName);
     row->age = retired->age;
-    row->position = retired->swos.positionAndFace >> 5;
+    row->positionAndFace = notice->national ? notice->callupPositions[slot] : retired->swos.positionAndFace;
 }
 
 static void showRetirementNotice(const RetirementNotice *notice)
@@ -894,14 +912,20 @@ static void showRetirementNotice(const RetirementNotice *notice)
         size_t end = (page + 1) * RETIREMENT_ROWS_PER_PAGE;
         for (size_t i = page * RETIREMENT_ROWS_PER_PAGE; i < end && i < notice->count; ++i) {
             const RetirementRow *row = &notice->rows[i];
-            used += (size_t)snprintf(text + used, sizeof text - used,
-                                     "%s  AGE %u  %s|%s%s||", row->player,
-                                     (unsigned)row->age, positions[row->position],
-                                     notice->national ? "REVIEW REPLACEMENT: " : "YOUTH REPLACEMENT: ",
-                                     notice->national ? positions[row->position] : row->replacement);
+            if (notice->national)
+                used += (size_t)snprintf(text + used, sizeof text - used,
+                                         "%s  %s  (AGE %u)|", row->player,
+                                         PlayerPositionAbbreviation(row->positionAndFace),
+                                         (unsigned)row->age);
+            else
+                used += (size_t)snprintf(text + used, sizeof text - used,
+                                         "%s  AGE %u  %s|YOUTH REPLACEMENT: %s||", row->player,
+                                         (unsigned)row->age,
+                                         positions[row->positionAndFace >> PF_POSITION_SHIFT],
+                                         row->replacement);
         }
         if (notice->national)
-            snprintf(text + used, sizeof text - used, "REVIEW NEW CALL-UPS IN NATIONAL SQUAD");
+            snprintf(text + used, sizeof text - used, "|SELECT REPLACEMENTS IN NATIONAL SQUAD");
         if (MenuDialog_Show(title, text, page + 1 < pages ? next : done, 1, 0) < 0)
             break;
     }
@@ -918,11 +942,47 @@ static void showRetirementNotice(const RetirementNotice *notice)
  * ================================================================ */
 __attribute__((used, externally_visible))
 extern void UnifiedSeasonEndTrace(const char *stage, int index);
-void ContinueCareerNextSeason(void)
+static int Career_TeamInEuroCup(uint8_t *cupCopy);
+
+static void record_manager_rollover(void)
+{
+    extern uint8_t *GetCurrentSeasonPointer(void);
+    extern Competition *Career_CopaWorkingCopy(void);
+    const SeasonInformations *record = (const SeasonInformations *)GetCurrentSeasonPointer();
+    uint16_t tieIndex;
+    int qualified = 0;
+    if (!_isNationalSelector) {
+        uint8_t *copa = (uint8_t *)Career_CopaWorkingCopy();
+        if (UefaQual_SeasonTie(&tieIndex))
+            qualified |= MANAGER_PREMIER_CUP << (tieIndex - 4);
+        const int tier = Conti_QualificationTier();
+        if (tier >= 0)
+            qualified |= MANAGER_PREMIER_CUP << tier;
+        if (Career_TeamInEuroCup(_euroCupCopy) || (copa && Career_TeamInEuroCup(copa)))
+            qualified |= MANAGER_PREMIER_CUP;
+        if (Career_TeamInEuroCup(_cupWinnersCupCopy))
+            qualified |= MANAGER_SECONDARY_CUP;
+        if (Career_TeamInEuroCup(_uefaCupCopy))
+            qualified |= MANAGER_THIRD_CUP;
+    }
+    ManagerCareer_Rollover(record, qualified);
+}
+
+static void prepareNextSeason(void)
 {
     UnifiedSeasonEndTrace("ContinueCareerNextSeason BEGIN", -1);
     CareerWinners_RecordFinishedNationalSlots();
 #ifdef SWOS_SDL_BUILD
+    if (!ModernRuntime_Enabled()) {
+        extern TeamFileEx _selectedTeams[];
+        extern uint16_t _numSelectedTeams;
+        for (unsigned team = 0; team < _numSelectedTeams; ++team)
+            for (unsigned slot = 0; slot < 16; ++slot)
+                PlayerHistory_ArchiveClassic(&_selectedTeams[team], slot);
+        if (!_isNationalSelector)
+            for (unsigned slot = 0; slot < 32; ++slot)
+                PlayerHistory_ArchiveClassic(&_careerTeam, slot);
+    }
     /* The classic retirement tracker must snapshot club identities BEFORE
      * ageing/replacements. Otherwise it cannot distinguish retired call-ups
      * from the 17-year-olds now occupying their previous club slots. */
@@ -935,16 +995,19 @@ void ContinueCareerNextSeason(void)
     if (ModernRuntime_Enabled()) {
         ModernWorld *world = ModernWorld_Active();
         if (!ModernRuntime_FlushAll(world)) {
-            fprintf(stderr, "[modern-rosters] Could not commit the managed squad before season end\n");
+            static const char *const buttons[] = {"BACK"};
+            MenuDialog_Show("SEASON TRANSITION FAILED",
+                            "COULD NOT SAVE THE MANAGED SQUAD CHANGES", buttons, 1, 0);
             return;
         }
         /* Once a manager leaves a club, its saved human-selected order must
-         * no longer override the AI's positional, value-ranked 4-4-2.
+         * no longer override the AI's lineup.
          * Flush first so that the final human squad changes are preserved. */
-        if (_teamNoOfferAccepted != 0xFFFFu && !_isNationalSelector) {
+        if (_teamNoOfferAccepted != 0xFFFFu && _teamNoOfferAccepted != _selTeamNumber &&
+            !_isNationalSelector) {
             ModernRoster *former = ModernRuntime_Roster(world,
                 (uint8_t)(_selTeamNumber >> 8), (uint8_t)_selTeamNumber);
-            if (former) ModernCareer_ClearPreferred16(former);
+            if (former) ModernCareer_NormalizeDepartingSquad(former);
         }
         /* Capture outgoing identities before promotion, a job change, or
          * retirement can replace the club/slot references in the old squad. */
@@ -952,6 +1015,11 @@ void ContinueCareerNextSeason(void)
             notice.national = _isNationalSelector != 0;
             if (notice.national) {
                 ModernNational_SnapshotCallups(world, notice.callups);
+                for (unsigned slot = 0; slot < MODERN_NATIONAL_SQUAD_SIZE; ++slot) {
+                    const PlayerFile *player = (const PlayerFile *)
+                        ((const uint8_t *)&_careerTeam + sizeof(TeamFile) + slot * sizeof(PlayerFile));
+                    notice.callupPositions[slot] = player->positionAndFace;
+                }
                 notice.capacity = MODERN_NATIONAL_SQUAD_SIZE;
             } else {
                 notice.club = ModernRuntime_Roster(world, _selTeamNumber >> 8, _selTeamNumber & 255);
@@ -971,22 +1039,26 @@ void ContinueCareerNextSeason(void)
                       (unsigned)_teamNoOfferAccepted,
                       (unsigned)_gameType);
     if (_teamNoOfferAccepted != 0xFFFF) {
-        if (_youreSacked == 0) {
-            ShowLeavingMessage();
-        }
         SWOS_AUTOSKIP_LOG("[bug1] ContinueCareerNextSeason: offer-accepted branch");
+#ifdef SWOS_SDL_BUILD
+        MenuDialog_SeasonStage("UPDATING COMPETITIONS");
+#endif
         UnifiedSeasonEndTrace("competition rollover BEGIN", -1);
         Career_AdvanceToNextSeason_UpdateCompetitions();
         UnifiedSeasonEndTrace("competition rollover END", -1);
+        record_manager_rollover();
         Career_ContinueToNextSeasonInitTeamAndFunds(_teamNoOfferAccepted, _teamFundsAccepted);
     } else {
         SWOS_AUTOSKIP_LOG("[bug1] ContinueCareerNextSeason: chairman branch (no offer accepted)");
-        ShowChairmanOpinionAboutTheSeason();
         SWOS_AUTOSKIP_LOG("[bug1] back from ShowChairmanOpinion: youreSacked=%u", (unsigned)_youreSacked);
+#ifdef SWOS_SDL_BUILD
+        MenuDialog_SeasonStage("UPDATING COMPETITIONS");
+#endif
         UnifiedSeasonEndTrace("competition rollover BEGIN", -1);
         Career_AdvanceToNextSeason_UpdateCompetitions();
         UnifiedSeasonEndTrace("competition rollover END", -1);
         SWOS_AUTOSKIP_LOG("[bug1] back from AdvanceToNextSeason: youreSacked=%u", (unsigned)_youreSacked);
+        record_manager_rollover();
         InitializeStartingBalanceForNewSeason();
         SWOS_AUTOSKIP_LOG("[bug1] back from InitStartingBalance: youreSacked=%u", (unsigned)_youreSacked);
     }
@@ -995,6 +1067,7 @@ void ContinueCareerNextSeason(void)
         ModernWorld *world = ModernWorld_Active();
         unsigned next_season = (unsigned)_currentSeasonShowing + 1;
         ModernSeasonStats stats;
+        MenuDialog_SeasonStage("ARCHIVING GOALS, AGEING AND REPLACING PLAYERS");
         if (ModernSeason_AdvanceWithRetirements(world, next_season, &stats,
                                                 notice.rows ? recordRetirement : NULL, &notice)) {
             fprintf(stderr, "[modern-rosters] season %u: %lu players aged, %lu retirements\n",
@@ -1002,10 +1075,15 @@ void ContinueCareerNextSeason(void)
                 (unsigned long)stats.retired);
             showRetirementNotice(&notice);
         }
+        MenuDialog_SeasonStage("PROCESSING AI TRANSFERS");
         ModernAI_RunTransfers((uint32_t)next_season ^ UINT32_C(0x534f5353), 0);
         /* Refresh the AI national player pool from the updated live world. */
+        MenuDialog_SeasonStage("UPDATING NATIONAL TEAMS");
         ModernNational_Refresh(world);
     }
+#endif
+#ifdef SWOS_SDL_BUILD
+    MenuDialog_SeasonStage("PREPARING COMPETITIONS AND FIXTURES");
 #endif
     UnifiedSeasonEndTrace("InitializeNewSeason BEGIN", -1);
     InitializeNewSeason();
@@ -1028,12 +1106,35 @@ void ContinueCareerNextSeason(void)
          * leaving all 1996/97 players at their original ages indefinitely. */
         extern void ClassicCareer_AgePlayers(void);
         extern void ClassicCareer_AdvancePlayers(void);
+        MenuDialog_SeasonStage("UPDATING PLAYER AGES");
         ClassicCareer_AgePlayers();
         ClassicCareer_AdvancePlayers();
     }
 #endif
+#ifdef SWOS_SDL_BUILD
+    MenuDialog_SeasonStage("FINALISING THE NEW SEASON");
+#endif
+    Career_RefreshTransferList();
     ModHooks_CareerSeasonEnd(_currentSeasonShowing);   /* (either branch: the new season set up) */
     SWOS_AUTOSKIP_LOG("[bug1] ContinueCareerNextSeason EXIT");
+}
+
+void ContinueCareerNextSeason(void)
+{
+    static int inProgress;
+    if (inProgress)
+        return;
+    inProgress = 1;
+    if (_teamNoOfferAccepted == 0xFFFF)
+        ShowChairmanOpinionAboutTheSeason();
+    else if (!_youreSacked)
+        ShowLeavingMessage();
+#ifdef SWOS_SDL_BUILD
+    MenuDialog_RunSeasonTransition(prepareNextSeason);
+#else
+    prepareNextSeason();
+#endif
+    inProgress = 0;
 }
 
 /* ================================================================
@@ -1321,6 +1422,7 @@ void InitializeNewSeason(void)
                       (unsigned)_selTeamNumber);
     _teamsLoaded = 0;
     _currentSeasonShowing++;
+    ManagerCareer_BeginSeason();
     if (_currentSeasonShowing == _careerParams.num_seasons)
         _currentSeasonShowing = 0;
 
@@ -1725,12 +1827,9 @@ void InitializeNewSeason(void)
     }
 #endif
 
-    /* Post-message: legacy trial intake and international squad setup. */
+    /* Post-message: trial intake and international squad setup. */
     if (_stayingInOldClub == 0) {
-#ifdef SWOS_SDL_BUILD
-        if (!ModernRuntime_Enabled())
-#endif
-            TrainingMatch_AddTrialPlayersForNewSeason();
+        TrainingMatch_AddTrialPlayersForNewSeason();
         /* Both eras start a new human-managed national job with empty
          * call-up slots. Do not auto-select a national squad here. */
         if (_isNationalSelector != 0)

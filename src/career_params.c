@@ -4,6 +4,30 @@
  * before unless bin/data_json/career_params.json overrides a field at startup
  * (DataJson_LoadCareerParams in save_format_json.c, SDL build). Compiled on both ports. */
 #include "career_params.h"
+#include "world.h"
+#include "play_match_menu.h"
+
+unsigned CareerParams_TrialPosition(unsigned roll)
+{
+    static const uint8_t positions[] = {3, 3, 6, 6, 7, 7, 0, 1, 2, 4, 5};
+    return positions[((roll & 255u) * sizeof positions) >> 8];
+}
+
+void CareerParams_MatchSubstitutions(uint16_t gameType, uint16_t training,
+                                    int16_t *allowed, int16_t *bench)
+{
+#ifdef SWOS_SDL_BUILD
+    if (gameType == GAME_TYPE_CAREER && !training) {
+        if (allowed) *allowed = World_Current() == WORLD_2627 ? 5 : 3;
+        *bench = 5;
+    }
+#else
+    (void)gameType;
+    (void)training;
+    (void)allowed;
+    (void)bench;
+#endif
+}
 
 CareerParams _careerParams = {
     /* finances: starting balance */

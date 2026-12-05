@@ -99,6 +99,18 @@ static int handler_swos2020_controls(PlatformInitOptions *opts, const char *sect
             return 0;
         return 1;
     }
+#ifdef SWOS_ANDROID_BUILD
+    if (eqi(section, "video")) {
+        if (eqi(name, "menu_orientation")) {
+            opts->menu_portrait = eqi(value, "portrait");
+            return 1;
+        }
+        if (eqi(name, "menu_orientation_log") && parse_bool(value, &b)) {
+            opts->menu_orientation_log = b;
+            return 1;
+        }
+    }
+#endif
     if (eqi(section, "video") && eqi(name, "menu_cursor")) {
         opts->menu_cursor = eqi(value, "steady");
         return 1;
@@ -1044,6 +1056,12 @@ static int settings_build(const PlatformInitOptions *opts, IniEntry *items, char
         "; auto_centering: true | false -- a window resized or moved goes back to the middle of its\n"
         "; display (SWOS 2020's --auto-centering). Windowed only.",
         opts->auto_centering ? "true" : "false" };
+#ifdef SWOS_ANDROID_BUILD
+    SETTING(n) = (IniEntry){ "video", "menu_orientation",
+        "; menu_orientation: classic | portrait (Android)", opts->menu_portrait ? "portrait" : "classic" };
+    SETTING(n) = (IniEntry){ "video", "menu_orientation_log",
+        "; menu_orientation_log: true | false (Android)", opts->menu_orientation_log ? "true" : "false" };
+#endif
     SETTING(n) = (IniEntry){ "video", "show_fps",
         "; show_fps: true | false -- the frames shown a second, in the window's top right corner.",
         opts->show_fps ? "true" : "false" };
@@ -1169,9 +1187,17 @@ void Settings_Save(const PlatformInitOptions *opts, const char *path)
         IniEntry was[SETTINGS_MAX];
         char wbuf[10][24];
         const int nw = settings_build(&s_baseline, was, wbuf, 0);
-        for (int k = 0; k < n && k < nw; k++)
+        for (int k = 0; k < n && k < nw; k++) {
+#ifdef SWOS_ANDROID_BUILD
+            /* An explicit toggle back to the loaded value still has to replace
+             * the value a previous toggle already wrote to disk. */
+            if (opts->menu_orientation_changed && eqi(items[k].section, "video") &&
+                eqi(items[k].key, "menu_orientation"))
+                continue;
+#endif
             keep[k] = eqi(was[k].section, items[k].section) && eqi(was[k].key, items[k].key) &&
                       strcmp(was[k].value, items[k].value) == 0;
+        }
     }
 
     /* Slurp the existing file. */

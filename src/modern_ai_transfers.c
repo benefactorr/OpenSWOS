@@ -1,5 +1,6 @@
 /* Career+ AI transfers over active clubs and persistent player identities. */
 #include "modern_career_runtime.h"
+#include "player_profile.h"
 #include "career_teams.h"
 #include "menu_dialog.h"
 #include "teams.h"
@@ -96,6 +97,8 @@ unsigned ModernAI_RunTransfers(uint32_t seed, int show_summary)
     uint32_t run = ++world->ai_transfer_run;
     unsigned domestic = 0, international = 0;
     for (size_t i = 0; i < count; ++i) {
+        if (!(i & 31))
+            MenuDialog_SeasonPulse();
         TransferClub *a = &clubs[order[i]];
         size_t domestic_order[512], domestic_count = 0;
         for (size_t j = first_in_country[a->country]; j; j = clubs[j - 1].next_domestic) {
@@ -123,6 +126,8 @@ unsigned ModernAI_RunTransfers(uint32_t seed, int show_summary)
                 if (recently_transferred(partner, run) ||
                     !transfer_candidate(player, partner, value, higher))
                     continue;
+                PlayerHistory_ModernMove(player, a->roster, b->roster);
+                PlayerHistory_ModernMove(partner, b->roster, a->roster);
                 ModernRosterPlayer saved = *player;
                 *player = *partner;
                 *partner = saved;
@@ -141,6 +146,7 @@ unsigned ModernAI_RunTransfers(uint32_t seed, int show_summary)
     free(order);
     free(clubs);
 
+    ModernRuntime_ReprojectBoundOpponents(world);
     uint16_t parked_count;
     TeamFileEx *parked = Career_ParkedTeams(&parked_count);
     refresh_teams(world, _selectedTeams, _numSelectedTeams);

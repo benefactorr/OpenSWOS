@@ -3,6 +3,10 @@
  * No persistent cache: indexes are rebuilt each time the search opens.
  */
 #include "menu_data.h"
+#include "portrait_menu.h"
+#ifdef SWOS_ANDROID_BUILD
+#include "menu_system.h"
+#endif
 #include "menus.h"
 #include "teams.h"
 #include "career_teams.h"
@@ -34,6 +38,20 @@ static void search_log_close(void) {
 }
 #define SEARCH_CAP 4096
 #define SEARCH_ROWS 10
+#ifdef SWOS_ANDROID_BUILD
+#define SEARCH_CAPACITY PORTRAIT_SEARCH_ROWS
+#define SEARCH_INIT NationalSearchPortraitInit
+static int s_searchPageRows = SEARCH_ROWS;
+static int search_page_rows(void)
+{
+    return s_searchPageRows;
+}
+void NationalSearchPortraitInit(void);
+#else
+#define SEARCH_CAPACITY SEARCH_ROWS
+#define SEARCH_INIT 0
+#define search_page_rows() SEARCH_ROWS
+#endif
 
 typedef struct SearchPlayer {
     uint16_t team;
@@ -153,7 +171,7 @@ static const PlayerFile *replacement_for(uint16_t club, unsigned slot) {
 }
 
 static char s_title[]="NATIONAL PLAYER SEARCH";
-static char s_rows[SEARCH_ROWS][75];
+static char s_rows[SEARCH_CAPACITY][75];
 static char s_filterText[35], s_sortText[34], s_pageText[40];
 /* SWOS positionAndFace bits 5..7: GK RB LB D RW LW M ATT.
  * Search filter 0 means ALL; encoded position + 1 is the filter ID. */
@@ -203,7 +221,7 @@ static char s_colHead[]="PLAYER                CLUB            POS VALUE";
     {MENU_CMD_NAV,left,right,up,down}, {MENU_CMD_COLORS,0xE}, \
     {MENU_CMD_TEXT_PTR,0x0,str}, {MENU_CMD_ONSELECT_FIRE,fn}, MENU_CMD_END }
 static SearchMenu s_menu={
-    {0,0,0,SEARCH_FIRST_ROW_ENTRY}, MENU_MARK_BYTE_COORDS,
+    {SEARCH_INIT,SEARCH_INIT,0,SEARCH_FIRST_ROW_ENTRY}, MENU_MARK_BYTE_COORDS,
     {{48,5,-96,14},{MENU_CMD_COLORS,0x17},{MENU_CMD_TEXT_PTR,0,s_title},MENU_CMD_END},
     {{15,48,-28,10},{MENU_CMD_COLORS,0x0},{MENU_CMD_TEXT_PTR,0,s_colHead},MENU_CMD_END},
     BTN(13,25,136, SEARCH_SORT_ENTRY,SEARCH_SORT_ENTRY,SEARCH_EXIT_ENTRY,SEARCH_FIRST_ROW_ENTRY,s_filterText,search_filter),
@@ -219,7 +237,32 @@ static SearchMenu s_menu={
     MENU_MARK_END_MENU
 };
 
+#ifdef SWOS_NATIVE_PORTRAIT
+uint8_t *NationalSearch_PackedMenu(void) { return (uint8_t *)&s_menu; }
+#endif
+
 static void search_choose(int n) { s_action=1; s_selected=n; SetExitMenuFlag(); }
+#ifdef SWOS_ANDROID_BUILD
+static void search_extra(MenuEntry *entry)
+{
+    search_choose(SEARCH_ROWS + entry->ordinal - SEARCH_EXIT_ENTRY - 1);
+}
+
+void NationalSearchPortraitInit(void)
+{
+    if (Platform_PortraitMenuPreferred())
+        MenuPortrait_InitSearch(SEARCH_FIRST_ROW_ENTRY, s_rows, search_extra);
+}
+#endif
+
+static int search_row_ordinal(int row)
+{
+#ifdef SWOS_ANDROID_BUILD
+    if (search_page_rows() > SEARCH_ROWS)
+        return MenuPortrait_SearchOrdinal(SEARCH_FIRST_ROW_ENTRY, row);
+#endif
+    return SEARCH_FIRST_ROW_ENTRY + row;
+}
 static void search_row0(void){search_choose(0);} static void search_row1(void){search_choose(1);}
 static void search_row2(void){search_choose(2);} static void search_row3(void){search_choose(3);}
 static void search_row4(void){search_choose(4);} static void search_row5(void){search_choose(5);}
@@ -421,13 +464,13 @@ static void build_list(void){
            (!s_filter||s_players[i].position==s_filter))
             s_filtered[s_visible++]=i;
     qsort(s_filtered,s_visible,sizeof(s_filtered[0]),compar_player);
-    if(s_page*SEARCH_ROWS>=s_visible)s_page=0;
-    int total=(s_visible+SEARCH_ROWS-1)/SEARCH_ROWS;if(!total)total=1;
+    if(s_page*search_page_rows()>=s_visible)s_page=0;
+    int total=(s_visible+search_page_rows()-1)/search_page_rows();if(!total)total=1;
     snprintf(s_filterText,sizeof(s_filterText),"POSITION: %s",s_posLabel[s_filter]);
     snprintf(s_sortText,sizeof(s_sortText),"SORT: %s",s_sort==0?"HIGH":s_sort==1?"LOW":"NAME");
     snprintf(s_pageText,sizeof(s_pageText),"%d MATCHES  %d/%d",s_visible,s_page+1,total);
-    for(int row=0;row<SEARCH_ROWS;row++){
-        int at=s_page*SEARCH_ROWS+row;
+    for(int row=0;row<search_page_rows();row++){
+        int at=s_page*search_page_rows()+row;
         if(at>=s_visible){s_rows[row][0]=0;continue;}
         SearchPlayer *p=&s_players[s_filtered[at]];
         char val[16];
@@ -437,6 +480,10 @@ static void build_list(void){
     }
 }
 void NationalPlayerSearch(void){
+#ifdef SWOS_ANDROID_BUILD
+    const int classic = PortraitOverrides_PrepareSearch((const uint8_t *)&s_menu, "search/national");
+    s_searchPageRows = Platform_PortraitMenuPreferred() && !classic ? PORTRAIT_SEARCH_ROWS : SEARCH_ROWS;
+#endif
     /* Close a stale handle defensively; this entrypoint is synchronous. */
     search_log_close();
     s_log = fopen("national_player_search.log", "w");
@@ -463,9 +510,9 @@ void NationalPlayerSearch(void){
         if(s_action==2){s_filter=(s_filter+1)%SEARCH_POSITION_FILTERS;s_page=0;focusEntry=SEARCH_FILTER_ENTRY;continue;}
         if(s_action==3){s_sort=(s_sort+1)%3;s_page=0;focusEntry=SEARCH_SORT_ENTRY;continue;}
         if(s_action==4){if(s_page>0)s_page--;focusEntry=SEARCH_PREV_ENTRY;continue;}
-        if(s_action==5){if((s_page+1)*SEARCH_ROWS<s_visible)s_page++;focusEntry=SEARCH_NEXT_ENTRY;continue;}
+        if(s_action==5){if((s_page+1)*search_page_rows()<s_visible)s_page++;focusEntry=SEARCH_NEXT_ENTRY;continue;}
         if(s_action==1){
-            int n=s_page*SEARCH_ROWS+s_selected;
+            int n=s_page*search_page_rows()+s_selected;
             if(n>=s_visible)continue;
             int playerIndex = s_filtered[n];
             SearchPlayer *p=&s_players[playerIndex];
@@ -495,7 +542,7 @@ void NationalPlayerSearch(void){
             if (_careerAddIntlPlayerResult == 0) {
                 s_calledUp[playerIndex] = 1;
                 if (_careerNumPlayers < 20) {
-                    focusEntry = SEARCH_FIRST_ROW_ENTRY + s_selected;
+                    focusEntry = search_row_ordinal(s_selected);
                     search_log("CALLUP CONTINUE squad=%u/20", (unsigned)_careerNumPlayers);
                     continue;
                 }

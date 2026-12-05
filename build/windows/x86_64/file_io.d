@@ -1,10 +1,10 @@
 build/windows/x86_64/file_io.o: src/file_io.c include/swos_platform.h \
  include/swos_types.h include/game_types.h include/swos_types.h \
  include/endian_helpers.h include/file_io.h include/menu_system.h \
- include/diy_import_dos.h include/display.h include/menus.h \
- include/audio.h include/menu_system.h include/string_utils.h \
- include/asset_loader.h include/input_text.h include/endian_helpers.h \
- include/rnc_magic.h include/save_format_json.h \
+ include/diy_import_dos.h include/swos_io.h include/display.h \
+ include/menus.h include/audio.h include/menu_system.h \
+ include/string_utils.h include/asset_loader.h include/input_text.h \
+ include/endian_helpers.h include/rnc_magic.h include/save_format_json.h \
  include/modern_career_runtime.h include/modern_career_roster.h \
  include/modern_world.h include/modern_roster.h include/game_types.h \
  include/modern_career_save.h include/modern_national.h \
@@ -57,7 +57,7 @@ build/windows/x86_64/file_io.o: src/file_io.c include/swos_platform.h \
  C:/msys64/mingw32/include/SDL2/SDL_timer.h \
  C:/msys64/mingw32/include/SDL2/SDL_version.h \
  C:/msys64/mingw32/include/SDL2/SDL_locale.h \
- C:/msys64/mingw32/include/SDL2/SDL_misc.h include/swos_io.h
+ C:/msys64/mingw32/include/SDL2/SDL_misc.h
 include/swos_platform.h:
 include/swos_types.h:
 include/game_types.h:
@@ -66,6 +66,7 @@ include/endian_helpers.h:
 include/file_io.h:
 include/menu_system.h:
 include/diy_import_dos.h:
+include/swos_io.h:
 include/display.h:
 include/menus.h:
 include/audio.h:
@@ -134,4 +135,3 @@ C:/msys64/mingw32/include/SDL2/SDL_timer.h:
 C:/msys64/mingw32/include/SDL2/SDL_version.h:
 C:/msys64/mingw32/include/SDL2/SDL_locale.h:
 C:/msys64/mingw32/include/SDL2/SDL_misc.h:
-include/swos_io.h:

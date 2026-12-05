@@ -10,6 +10,13 @@
  * num_seasons (below) must be <= this. */
 #define CAREER_MAX_SEASONS 35
 
+enum { CAREER_TRIAL_CAPACITY = 30, CAREER_TRIAL_CHANCE = 75, CAREER_AI_TRIAL_INTAKE = 3 };
+unsigned CareerParams_TrialPosition(unsigned roll);
+
+/* Apply the Career+ match allowance and bench size for the active world. */
+void CareerParams_MatchSubstitutions(uint16_t gameType, uint16_t training,
+                                    int16_t *allowed, int16_t *bench);
+
 /* Tunable career-mode balance knobs.
  *
  * The defaults (career_params.c) reproduce the original hard-coded SWOS values, so the

@@ -3,6 +3,7 @@
  * SWOS Amiga C/68000 Reversed by Ben Baker (https://github.com/benbaker76)
  * SWOS DOS Reversed by Zlatko Karakaš (https://github.com/zlatkok)
  */
+#include "portrait_menu.h"
 #include "sprites.h"
 #include "math68k.h"
 #include "game_types.h"
@@ -920,7 +921,15 @@ static void blitChunkySprite(SpriteGraphics *a0, int16_t dstX, int16_t dstY)
      * below is not enough when dstX is so negative that `dx` wraps into
      * the visible range for huge sprites (replay frame path was passing
      * dstX=-384). */
-    if (dstX >= _screen_width || dstY >= _screen_height) return;
+    int width = _screen_width, height = _screen_height;
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (g_portraitMenuTarget) {
+        dstBase = g_portraitMenuTarget;
+        width = PORTRAIT_MENU_WIDTH;
+        height = g_portraitMenuHeight;
+    }
+#endif
+    if (dstX >= width || dstY >= height) return;
     if (dstX + sprW <= 0 || dstY + sprH <= 0) return;
 
     /* cameraXMod320/cameraYMod320 are Amiga hardware-scroll wrap
@@ -932,14 +941,14 @@ static void blitChunkySprite(SpriteGraphics *a0, int16_t dstX, int16_t dstY)
 
     for (int16_t py = 0; py < sprH; py++) {
         int16_t dy = dstY + py;
-        if (dy < 0 || dy >= _screen_height) continue;
+        if (dy < 0 || dy >= height) continue;
 
         const uint8_t *srcRow = data + (size_t)py * pitch;
-        uint8_t       *dstRow = dstBase + (size_t)dy * FRONTBUFFER_ROW_STRIDE_BYTES;
+        uint8_t       *dstRow = dstBase + (size_t)dy * width;
 
         for (int16_t px = 0; px < sprW; px++) {
             int16_t dx = dstX + px;
-            if (dx < 0 || dx >= _screen_width) continue;
+            if (dx < 0 || dx >= width) continue;
             uint8_t src = srcRow[px];
             if (src) dstRow[dx] = src;
         }

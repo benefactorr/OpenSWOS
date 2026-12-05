@@ -3,8 +3,8 @@
 #ifndef SWOS_BUILD_H
 #define SWOS_BUILD_H
 
-#define SWOS_BUILD_ID      "f4fc01bd-dirty"
-#define SWOS_BUILD_ID_UC   "F4FC01BD-DIRTY"
-#define SWOS_BUILD_DATE    "2026-11-22"
+#define SWOS_BUILD_ID      "6d421025-dirty"
+#define SWOS_BUILD_ID_UC   "6D421025-DIRTY"
+#define SWOS_BUILD_DATE    "2026-11-23"
 
 #endif /* SWOS_BUILD_H */

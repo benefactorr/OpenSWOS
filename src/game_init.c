@@ -1,3 +1,8 @@
+#ifdef SWOS_SDL_BUILD
+#include "player_profile.h"
+#endif
+#include "career_params.h"
+#include "career_cards.h"
 /*
  * Amiga SWOS RE Project
  * SWOS Amiga C/68000 Reversed by Ben Baker (https://github.com/benbaker76)
@@ -409,6 +414,9 @@ void AccumulateMatchGoalsIntoTeamFile(TeamGame *tg, TeamFileEx *teamFileBase,
         uint8_t *playerBase = GetPlayer(teamNum, (uint16_t)(int8_t)pi->playerIndex);
         PlayerFile *pf = (PlayerFile *)(playerBase + sizeof(TeamFile));
         pf->goalStats[statOffset] += (uint8_t)goals;
+#ifdef SWOS_SDL_BUILD
+        PlayerHistory_Participant(teamFileBase, (uint8_t)pi->playerIndex, (uint8_t)goals);
+#endif
     }
 }
 
@@ -452,6 +460,8 @@ void InitInGamePlayer(uint16_t playerIndex, uint16_t playerSlot,
                         uint8_t *playerBase, PlayerInfo *pi)
 {
     PlayerFile *pf = (PlayerFile *)(playerBase + sizeof(TeamFile));
+    /* GetPlayerAtIndex returns team base plus the physical player offset. */
+    uint16_t team = BE_READ_U16(playerBase - playerIndex * sizeof(PlayerFile));
 
     pi->playerIndex = (int8_t)playerIndex;
     pi->goalsScored = 0;
@@ -478,9 +488,13 @@ void InitInGamePlayer(uint16_t playerIndex, uint16_t playerSlot,
     pi->skip = 0;  /* not substituted */
 
     /* Check if player is injured/unavailable (bench slots 11+) */
-    if (playerSlot >= 11) {
+    if (playerSlot >= 11 ||
+        (CareerCards_Active() && Career_PlayerUnavailableForTeam(team, pf, 1) &&
+         CareerCards_Ban(team, pf))) {
         int16_t mode = (int16_t)_plgD3Param;
-        uint16_t injured = IsPlayerInjured((PlayerFile *)playerBase, mode);
+        uint16_t injured = CareerCards_Active()
+            ? Career_PlayerUnavailableForTeam(team, pf, mode)
+            : IsPlayerInjured((PlayerFile *)playerBase, mode);
         if (injured != 0) {
             /* Player is injured — mark as unavailable */
             pi->position = (int8_t)0xFF;
@@ -498,7 +512,10 @@ void InitInGamePlayer(uint16_t playerIndex, uint16_t playerSlot,
     /* Cards from player file */
     pi->numYellowCards = 0;
     uint8_t cardInj = pf->cardsInjuries;
-    if (_plgD3Param == 0) {
+    if (CareerCards_Active()) {
+        if (_plgD3Param == 0)
+            pi->numYellowCards = CareerCards_Caution(team, pf);
+    } else if (_plgD3Param == 0) {
         /* League/friendly mode: extract card bits 2-4 → shift right 2 */
         uint16_t cards = (uint16_t)(cardInj & 0x1C) >> 2;
         pi->numYellowCards = (int8_t)cards;
@@ -535,6 +552,20 @@ void ApplyPlayerStatusAfterSim(TeamGame *tg, TeamFileEx *teamFileBase)
 {
     if (_trainingGame != 0)
         return;
+
+    if (CareerCards_Active()) {
+        uint16_t team = PACK_BE_U16(teamFileBase->team.countryNumber, teamFileBase->team.teamOrdinal);
+        for (unsigned i = 0; i < 16; ++i) {
+            const PlayerInfo *pi = &tg->players[i];
+            if (pi->numYellowCards <= pi->previousCards || pi->playerIndex < 0) continue;
+            const PlayerFile *pf = (const PlayerFile *)(GetPlayer(team, pi->playerIndex) + sizeof(TeamFile));
+            if (pi->numYellowCards >= 3) CareerCards_Record(team, pf, 2);
+            else if (_plgD3Param == 0)
+                CareerCards_Record(team, pf, pi->numYellowCards == 2);
+        }
+        return;
+    }
+    if (_gameType == GAME_TYPE_CAREER) return; /* Training/friendlies do not create bans. */
 
     if (teamFileBase->team.teamControls == 1)  /* TEAM_COMPUTER */
         return;
@@ -1151,10 +1182,7 @@ void InitializeInGameTeamsAndStartGame(int16_t randomizePitch, int16_t minSubs,
     { extern uint8_t _savedRandState[]; extern uint8_t *_savedRandStatePtr;
       _savedRandStatePtr = _savedRandState; }
     _plgD0Param = (uint16_t)randomizePitch;
-#ifdef SWOS_SDL_BUILD
-    if (_gameType == GAME_TYPE_CAREER && !_trainingGame && ModernRuntime_Enabled())
-        minSubs = maxSubs = 5;
-#endif
+    CareerParams_MatchSubstitutions(_gameType, _trainingGame, &minSubs, &maxSubs);
     _maxSubsPerTeam = (uint16_t)minSubs;
     _gameMaxSubstitutes = (uint16_t)maxSubs;
     _plgD3Param = (uint16_t)paramD3;
@@ -1316,6 +1344,14 @@ void InitializeInGameTeamsAndStartGame(int16_t randomizePitch, int16_t minSubs,
     }
 
     /* Play the match */
+#ifdef SWOS_SDL_BUILD
+    PlayerHistory_FixtureGoalColumn((unsigned)paramD7);
+    if (!_trainingGame)
+        for (unsigned i = 0; i < 11; ++i) {
+            PlayerHistory_Participant((TeamFileEx *)team1, (uint8_t)_topTeamInGame.players[i].playerIndex, 0);
+            PlayerHistory_Participant((TeamFileEx *)team2, (uint8_t)_bottomTeamInGame.players[i].playerIndex, 0);
+        }
+#endif
     ShowMatchSequence();
 
     if (_gameCanceled != 0)

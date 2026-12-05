@@ -12,6 +12,8 @@
 void InitInGameTeams_PlayerControlled(TeamFileEx *team1, TeamFileEx *team2, uint16_t mode);
 void InitInGameTeams_WithMatchParam(TeamFileEx *team1, TeamFileEx *team2);
 
+#include "career_cards.h"
+
 /* --- Career-specific utilities --- */
 void BuildCareerTeamUnavailablePlayerList(void);
 void ClearCareerMatchPlayerStatusBucket(void);

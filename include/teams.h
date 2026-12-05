@@ -112,4 +112,7 @@ uint32_t GetNationalityAndTeamFile(uint16_t teamFileAndOrdinal);
 int16_t IsTeamCodeOkForNationalSelector(uint16_t code);
 int16_t IsPlayerOkForNationalSelector(void);
 
+/* Standard SWOS short label from a PlayerFile position-and-face byte. */
+const char *PlayerPositionAbbreviation(uint8_t positionAndFace);
+
 #endif

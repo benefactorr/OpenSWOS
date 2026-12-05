@@ -4,10 +4,13 @@ build/windows/x86_64/transfer_market.o: src/transfer_market.c \
  include/modern_career_runtime.h include/modern_career_roster.h \
  include/modern_world.h include/modern_buy_paging.h \
  include/modern_reserve_purchase.h include/transfer_market.h \
- include/menu_system.h include/endian_helpers.h include/game_types.h \
- include/menu_system.h include/menus.h include/string_utils.h \
- include/text_render.h include/swos_fixed_team_name.h \
- include/career_teams.h include/career_status.h include/menu_dialog.h \
+ include/menu_system.h src/player_profile.h include/game_types.h \
+ include/mjson.h include/swos_io.h include/menu_system.h \
+ include/modern_roster.h src/swos_identity_runtime.h \
+ include/endian_helpers.h include/portrait_menu.h include/menus.h \
+ include/string_utils.h include/text_render.h \
+ include/swos_fixed_team_name.h include/career_teams.h \
+ include/career_status.h include/career_cards.h include/menu_dialog.h \
  include/input_text.h include/teams.h include/auto_skip_debug.h \
  include/world.h include/career_params.h include/career_capacity.h \
  include/mod_hooks.h C:/msys64/mingw32/include/SDL2/SDL.h \
@@ -74,15 +77,22 @@ include/modern_buy_paging.h:
 include/modern_reserve_purchase.h:
 include/transfer_market.h:
 include/menu_system.h:
-include/endian_helpers.h:
+src/player_profile.h:
 include/game_types.h:
+include/mjson.h:
+include/swos_io.h:
 include/menu_system.h:
+include/modern_roster.h:
+src/swos_identity_runtime.h:
+include/endian_helpers.h:
+include/portrait_menu.h:
 include/menus.h:
 include/string_utils.h:
 include/text_render.h:
 include/swos_fixed_team_name.h:
 include/career_teams.h:
 include/career_status.h:
+include/career_cards.h:
 include/menu_dialog.h:
 include/input_text.h:
 include/teams.h:

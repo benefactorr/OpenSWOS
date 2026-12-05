@@ -1,0 +1,119 @@
+{
+  "name": "seasonLoading",
+  "comment": "Season transition status, rendered while the career rollover runs.",
+  "menu_flags": {
+    "dos_redraw": true
+  },
+  "onInit": "seasonLoading_OnInit",
+  "onReturn": null,
+  "onDraw": "openswosDialog_OnDraw",
+  "defaultEntry": 0,
+  "items": [
+    {
+      "kind": "entry",
+      "name": "header",
+      "coords": {
+        "x": 52,
+        "y": 0,
+        "w": 200,
+        "h": 16
+      },
+      "commands": [
+        {
+          "op": "text",
+          "flags": "0x0",
+          "literal": "PREPARING NEW SEASON"
+        },
+        {
+          "op": "colors",
+          "frame_color": 1,
+          "background_color": 7
+        }
+      ]
+    },
+    {
+      "kind": "entry",
+      "name": "button0",
+      "coords": {
+        "x": 82,
+        "y": 153,
+        "w": 140,
+        "h": 15
+      },
+      "commands": [
+        {
+          "op": "text",
+          "flags": "0x0",
+          "literal": ""
+        }
+      ]
+    },
+    {
+      "kind": "entry",
+      "name": "button1",
+      "coords": {
+        "x": 82,
+        "y": 172,
+        "w": 140,
+        "h": 15
+      },
+      "commands": [
+        {
+          "op": "text",
+          "flags": "0x0",
+          "literal": ""
+        }
+      ]
+    },
+    {
+      "kind": "entry",
+      "name": "button2",
+      "coords": {
+        "x": 82,
+        "y": 191,
+        "w": 140,
+        "h": 15
+      },
+      "commands": [
+        {
+          "op": "text",
+          "flags": "0x0",
+          "literal": ""
+        }
+      ]
+    },
+    {
+      "kind": "entry",
+      "name": "button3",
+      "coords": {
+        "x": 82,
+        "y": 210,
+        "w": 140,
+        "h": 15
+      },
+      "commands": [
+        {
+          "op": "text",
+          "flags": "0x0",
+          "literal": ""
+        }
+      ]
+    },
+    {
+      "kind": "entry",
+      "name": "profileText",
+      "coords": {
+        "x": 8,
+        "y": 22,
+        "w": 288,
+        "h": 150
+      },
+      "commands": [
+        {
+          "op": "after_draw",
+          "func": "MenuDialog_ProfileText"
+        }
+      ]
+    }
+  ]
+}

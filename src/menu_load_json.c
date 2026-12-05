@@ -1,3 +1,4 @@
+#include "portrait_menu.h"
 /* ======================================================================
  * menu_load_json.c — JSON menu loader (SDL build), docs/MENUS.md §2d
  *
@@ -43,6 +44,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef SWOS_ANDROID_BUILD
+#include <android/log.h>
+extern char *Mobile_ReadApkAsset(const char *path, size_t *size);
+#endif
 #include <string.h>
 
 /* ---- packed-stream markers / opcode count (mirror UnpackMenu) ---- */
@@ -673,7 +678,21 @@ static uint8_t *menu_slurp(const char *path, int *out_len)
             where = path;
         }
     }
+#ifdef SWOS_ANDROID_BUILD
+    if (!strcmp(where, path) || (!strncmp(where, "./", 2) && !strcmp(where + 2, path))) {
+        size_t size;
+        char *asset = Mobile_ReadApkAsset(path, &size);
+        __android_log_print(ANDROID_LOG_INFO, "SWOSPortrait", "definition path=apk:assets/%s opened=%d",
+                            path, asset != NULL);
+        *out_len = (int)size;
+        return (uint8_t *)asset;
+    }
+#endif
     FILE *f = fopen(where, "rb");
+#ifdef SWOS_ANDROID_BUILD
+    __android_log_print(ANDROID_LOG_INFO, "SWOSPortrait", "definition path=%s requested=%s opened=%d",
+                        where, path, f != NULL);
+#endif
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
@@ -765,6 +784,9 @@ static const struct { const char *name; uint8_t *menu; } s_staticMenus[] = {
     { "viewSquadMenu", _viewSquadMenu },
 };
 #define NUM_STATIC_MENUS ((int)(sizeof s_staticMenus / sizeof s_staticMenus[0]))
+#if defined(SWOS_ANDROID_BUILD) || defined(_WIN32)
+static unsigned char s_staticFromJson[NUM_STATIC_MENUS];
+#endif
 
 /* The built-in menus, by name (SWOS_TEXT_FIT's sweep: menu_system.c). */
 int MenuJson_StaticCount(void) { return NUM_STATIC_MENUS; }
@@ -851,6 +873,9 @@ int MenuJson_InstallAll(void)
          * and symbol registry can be migrated together.  All other JSON
          * menus continue to load normally. */
         if (strcmp(name, "showPlayerMarketMenu") == 0) {
+#ifdef SWOS_ANDROID_BUILD
+            __android_log_print(ANDROID_LOG_INFO, "SWOSPortrait", "definition menu=%s source=compiled-careerplus", name);
+#endif
             fprintf(stderr, "[menu-json] showPlayerMarketMenu: keeping compiled Career+ TYPE/SORT menu (ignoring legacy SKILLS JSON)\n");
             continue;
         }
@@ -883,6 +908,9 @@ int MenuJson_InstallAll(void)
         free(j);
         int diff = (rawlen < 0) || (rawlen != cap) || memcmp(rawpacked, dst, (size_t)rawlen) != 0;
         memcpy(dst, packed, (size_t)len);   /* JSON is now authoritative for this menu */
+#if defined(SWOS_ANDROID_BUILD) || defined(_WIN32)
+        s_staticFromJson[i] = 1;
+#endif
         { extern void MenuExtras_Commit(const uint8_t *menu); MenuExtras_Commit(dst); }
         installed++;
         if (diff) {
@@ -912,6 +940,38 @@ int MenuJson_InstallAll(void)
 #define MAX_DYNAMIC_MENUS 64
 static struct { char name[64]; uint8_t *packed; } s_dynamicMenus[MAX_DYNAMIC_MENUS];
 static int s_numDynamicMenus;
+
+#if defined(SWOS_ANDROID_BUILD) || defined(_WIN32)
+const char *MenuJson_PackedName(const uint8_t *menu)
+{
+    for (unsigned i = 0; ; i++) {
+        uint8_t *candidate;
+        const char *name = PortraitPreview_Extra(i, &candidate);
+        if (!name)
+            break;
+        if (candidate == menu)
+            return name;
+    }
+    for (int i = 0; i < NUM_STATIC_MENUS; i++)
+        if (s_staticMenus[i].menu == menu)
+            return s_staticMenus[i].name;
+    for (int i = 0; i < s_numDynamicMenus; i++)
+        if (s_dynamicMenus[i].packed == menu)
+            return s_dynamicMenus[i].name;
+    return NULL;
+}
+
+const char *MenuJson_PackedSource(const uint8_t *menu)
+{
+    for (int i = 0; i < NUM_STATIC_MENUS; i++)
+        if (s_staticMenus[i].menu == menu)
+            return s_staticFromJson[i] ? "installed-json" : "compiled";
+    for (int i = 0; i < s_numDynamicMenus; i++)
+        if (s_dynamicMenus[i].packed == menu)
+            return "dynamic-json";
+    return "runtime-c";
+}
+#endif
 
 #ifndef MENU_BAKE
 #ifndef SWOS_SDL_BUILD

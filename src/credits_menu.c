@@ -14,6 +14,7 @@
  * is up and given back when it closes.
  */
 #include "credits_menu.h"
+#include "portrait_menu.h"
 
 #ifdef SWOS_SDL_BUILD
 
@@ -121,6 +122,13 @@ static int32_t credits_load(void)
 static int32_t draw_photos(int32_t cx, int32_t y)
 {
     uint8_t *fb = (uint8_t *)_frontbufferBasePtr + _menu_draw_x_offset;
+    int stride = FRONTBUFFER_ROW_STRIDE_BYTES;
+#ifdef SWOS_ANDROID_BUILD
+    if (g_portraitMenuTarget) {
+        fb = g_portraitMenuTarget + _menu_draw_x_offset;
+        stride = PORTRAIT_MENU_WIDTH;
+    }
+#endif
     int32_t p, row, x0 = cx - ((kCreditPhotos - 1) * kCreditStep + kCreditPhoto) / 2, stagger = 0;
 
     for (p = 1; p < kCreditPhotos; p++)
@@ -133,10 +141,10 @@ static int32_t draw_photos(int32_t cx, int32_t y)
             const uint8_t *src = &s_creditPixels[0][k_creditPhotos[p].strip * kCreditPhoto];
             /* A 1 px drop shadow, right and down; the photos are full squares. */
             for (row = 0; row < kCreditPhoto; row++)
-                memset(fb + (uint32_t)(y + row + 1) * FRONTBUFFER_ROW_STRIDE_BYTES + px + 1,
+                memset(fb + (uint32_t)(y + row + 1) * stride + px + 1,
                        kCreditShadow, kCreditPhoto);
             for (row = 0; row < kCreditPhoto; row++)
-                memcpy(fb + (uint32_t)(y + row) * FRONTBUFFER_ROW_STRIDE_BYTES + px,
+                memcpy(fb + (uint32_t)(y + row) * stride + px,
                        src + row * sizeof s_creditPixels[0], kCreditPhoto);
         }
     }

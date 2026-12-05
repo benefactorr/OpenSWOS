@@ -41,10 +41,36 @@ extern int32_t  NetplayMatch_Enabled(void);
 extern int32_t  CareerAutopilot_Active(void);
 extern void     ModHooks_MenuDrawBegin(void);
 
+enum { RESUME_Y = 112, QUIT_Y = 142, BUTTON_H = 20, BUTTON_W = 150 };
+
+#ifdef SWOS_ANDROID_BUILD
+#include <SDL.h>
+static SDL_atomic_t s_showing;
+static SDL_atomic_t s_touchAnswer;
+
+void EscConfirm_Touch(int x, int y)
+{
+    const int left = _screen_width / 2 - BUTTON_W / 2;
+    if (x < left - 6 || x >= left + BUTTON_W + 6)
+        return;
+    if (y >= RESUME_Y - 5 && y < QUIT_Y - 5)
+        SDL_AtomicSet(&s_touchAnswer, 1);
+    else if (y >= QUIT_Y - 5 && y < QUIT_Y + BUTTON_H + 5)
+        SDL_AtomicSet(&s_touchAnswer, 2);
+}
+#else
 static int s_showing;
+#endif
 
 /* The boxes are up (the PC menu shading mod shades them on the HUD layer: mod_dosmenus.c). */
-int EscConfirm_Showing(void) { return s_showing; }
+int EscConfirm_Showing(void)
+{
+#ifdef SWOS_ANDROID_BUILD
+    return SDL_AtomicGet(&s_showing);
+#else
+    return s_showing;
+#endif
+}
 
 int EscConfirm_Wanted(void)
 {
@@ -64,9 +90,9 @@ static void draw(int quit, int blink)
     FillRectangle((uint16_t)(bx - 4), 72, 158, 100, 0);        /* (clear the last one) */
     DrawMenuBack150x20(11, (uint16_t)bx, 78);                  /* (blue: 2 is white, the text's) */
     DrawMenuTextCentered((uint16_t)cx, 84, 2, (uint8_t *)"QUIT THE MATCH?", _bigCharsTable);
-    DrawMenuBack150x20(quit ? 12 : 14, (uint16_t)bx, 112);
+    DrawMenuBack150x20(quit ? 12 : 14, (uint16_t)bx, RESUME_Y);
     DrawMenuTextCentered((uint16_t)cx, 118, 2, (uint8_t *)"RESUME", _bigCharsTable);
-    DrawMenuBack150x20(quit ? 14 : 12, (uint16_t)bx, 142);
+    DrawMenuBack150x20(quit ? 14 : 12, (uint16_t)bx, QUIT_Y);
     DrawMenuTextCentered((uint16_t)cx, 148, 2, (uint8_t *)"QUIT", _bigCharsTable);
     if (blink) {                                               /* the chosen one framed */
         const uint16_t y = quit ? 142 : 112, c = 15;
@@ -95,10 +121,19 @@ int EscConfirm_Ask(void)
         hold();
     while (_currentKey == 0x1B);
     ModHooks_MenuDrawBegin();   /* (the menu boxes a mod shades: these, from now) */
+#ifdef SWOS_ANDROID_BUILD
+    SDL_AtomicSet(&s_touchAnswer, 0);
+    SDL_AtomicSet(&s_showing, 1);
+#else
     s_showing = 1;
+#endif
     for (;; frames++) {
         draw(quit, (frames / 8) & 1);
         hold();
+#ifdef SWOS_ANDROID_BUILD
+        const int answer = SDL_AtomicGet(&s_touchAnswer);
+        if (answer) { quit = answer == 2; break; }
+#endif
         if (_currentKey == 0x1B) { quit = 1; break; }          /* ESC twice */
         if (_currentKey == 0x50) { quit = 0; break; }          /* P */
         if (_menuControlsDirection == 0) quit = 0;
@@ -117,7 +152,11 @@ int EscConfirm_Ask(void)
         _frontbufferBasePtr = saved;
         _menu_draw_x_offset = savedX;
     }
+#ifdef SWOS_ANDROID_BUILD
+    SDL_AtomicSet(&s_showing, 0);
+#else
     s_showing = 0;
+#endif
     ModHooks_MenuDrawBegin();   /* (and none of them after) */
     return quit;
 }

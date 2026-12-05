@@ -1,8 +1,11 @@
 build/windows/x86_64/play_match_menu.o: src/play_match_menu.c \
- include/swos_platform.h include/modern_career_runtime.h \
+ include/swos_platform.h include/career_params.h include/swos_types.h \
+ include/career_capacity.h include/career_cards.h include/game_types.h \
+ include/endian_helpers.h include/modern_career_runtime.h \
  include/modern_career_roster.h include/modern_world.h \
- include/modern_roster.h include/game_types.h include/swos_types.h \
- include/endian_helpers.h include/mod_hooks.h \
+ include/modern_roster.h src/player_profile.h include/game_types.h \
+ include/mjson.h include/swos_io.h include/menu_system.h \
+ include/modern_roster.h include/mod_hooks.h \
  C:/msys64/mingw32/include/SDL2/SDL.h \
  C:/msys64/mingw32/include/SDL2/SDL_main.h \
  C:/msys64/mingw32/include/SDL2/SDL_stdinc.h \
@@ -53,18 +56,26 @@ build/windows/x86_64/play_match_menu.o: src/play_match_menu.c \
  C:/msys64/mingw32/include/SDL2/SDL_version.h \
  C:/msys64/mingw32/include/SDL2/SDL_locale.h \
  C:/msys64/mingw32/include/SDL2/SDL_misc.h include/play_match_menu.h \
- include/menu_system.h include/endian_helpers.h include/menu_system.h \
- include/game_types.h include/uniform.h include/kit_art.h \
- include/custom_team.h include/team_db.h include/team_uuid.h \
- include/world.h
+ include/menu_system.h include/endian_helpers.h include/uniform.h \
+ include/kit_art.h include/custom_team.h include/team_db.h \
+ include/team_uuid.h include/world.h
 include/swos_platform.h:
+include/career_params.h:
+include/swos_types.h:
+include/career_capacity.h:
+include/career_cards.h:
+include/game_types.h:
+include/endian_helpers.h:
 include/modern_career_runtime.h:
 include/modern_career_roster.h:
 include/modern_world.h:
 include/modern_roster.h:
+src/player_profile.h:
 include/game_types.h:
-include/swos_types.h:
-include/endian_helpers.h:
+include/mjson.h:
+include/swos_io.h:
+include/menu_system.h:
+include/modern_roster.h:
 include/mod_hooks.h:
 C:/msys64/mingw32/include/SDL2/SDL.h:
 C:/msys64/mingw32/include/SDL2/SDL_main.h:
@@ -119,8 +130,6 @@ C:/msys64/mingw32/include/SDL2/SDL_misc.h:
 include/play_match_menu.h:
 include/menu_system.h:
 include/endian_helpers.h:
-include/menu_system.h:
-include/game_types.h:
 include/uniform.h:
 include/kit_art.h:
 include/custom_team.h:

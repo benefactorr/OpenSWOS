@@ -22,6 +22,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifdef SWOS_ANDROID_BUILD
+#include <GLES3/gl3.h>
+#endif
 
 #if SWOS_GPU
 #include "shaders/present.glsl.h"
@@ -518,6 +521,26 @@ int32_t GpuPresent_Begin(const GpuFrame *f, const uint8_t clear[3])
 {
     if (!G.up)
         return 0;
+#ifdef SWOS_ANDROID_BUILD
+    /* SDL may still be restoring the window surface after another activity.
+     * A missing default framebuffer makes Sokol's first clear abort in debug. */
+    if (!SDL_GL_GetCurrentContext() || SDL_GL_GetCurrentWindow() != G.window)
+        return 0;
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    GLenum error = glGetError();
+    if (status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR) {
+        static GLenum lastStatus = GL_FRAMEBUFFER_COMPLETE;
+        static GLenum lastError = GL_NO_ERROR;
+        if (status != lastStatus || error != lastError) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_RENDER,
+                        "OpenSWOS skipped unavailable GL frame: framebuffer=0x%x error=0x%x",
+                        status, error);
+            lastStatus = status;
+            lastError = error;
+        }
+        return 0;
+    }
+#endif
     GpuPresent_OutputSize(&G.outW, &G.outH);
     {   /* (the size it draws at, when it changes: next to the page's [page] lines on the web) */
         static int lastW = -1, lastH = -1;

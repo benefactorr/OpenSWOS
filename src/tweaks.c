@@ -29,7 +29,12 @@ static const struct { const char *key; uint32_t bit; uint8_t byMod; } kTweaks[] 
     { "five_substitutes",         TWEAK_FIVE_SUBSTITUTES,         1 },   /* (SWOS 2020's, on by default) */
 };
 
-void Tweaks_Set(uint32_t mask) { s_mask = mask; }
+/* Career+ requires CPU bookings and sendings-off for both database eras.
+ * Keep the bit set even if SWOS.ini contains cpu_cards=false or a menu
+ * later supplies a mask without it. The original special-mode safeguards
+ * inside Tweaks_On remain in effect for online/replay/rollback tests. */
+/* Career+ match safety rules are mandatory in both eras, independently of INI. */
+void Tweaks_Set(uint32_t mask) { s_mask = mask | TWEAK_CPU_CARDS | TWEAK_AI_INJURY_SUBS; }
 uint32_t Tweaks_Mask(void) { return s_mask; }
 
 /* (no libc on the Amiga) */

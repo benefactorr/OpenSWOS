@@ -1419,6 +1419,19 @@ static void queueSpecialShot(int kind)
     s_shotTicks = 12;
 }
 
+#ifdef SWOS_ANDROID_BUILD
+int InputSDL_TouchThreeButtonActive(void)
+{
+    return threeButtonActive();
+}
+
+void InputSDL_TouchSpecialShot(int kind)
+{
+    if (threeButtonActive())
+        queueSpecialShot(kind);
+}
+#endif
+
 void InputSDL_HandleEvent(const SDL_Event *e)
 {
     switch (e->type) {

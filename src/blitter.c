@@ -3,6 +3,7 @@
  * SWOS Amiga C/68000 Reversed by Ben Baker (https://github.com/benbaker76)
  * SWOS DOS Reversed by Zlatko Karakaš (https://github.com/zlatkok)
  */
+#include "portrait_menu.h"
 #include "blitter.h"
 #include "text_render.h"
 #include "display.h"
@@ -298,6 +299,20 @@ static void fillRectChunky(uint16_t x0, uint16_t y0, uint16_t w, uint16_t h,
 __attribute__((used, externally_visible))
 void FillRectangle(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (g_portraitMenuTarget) {
+        const int left = x + _menu_draw_x_offset;
+        const int top = y;
+        int bottom = (int)y + h - 1;
+        if (!w || !h || left >= PORTRAIT_MENU_WIDTH || top >= g_portraitMenuHeight)
+            return;
+        if (w > PORTRAIT_MENU_WIDTH - left) w = PORTRAIT_MENU_WIDTH - left;
+        if (bottom >= g_portraitMenuHeight) bottom = g_portraitMenuHeight - 1;
+        for (int row = top; row <= bottom; row++)
+            memset(g_portraitMenuTarget + row * PORTRAIT_MENU_WIDTH + left, (uint8_t)color, w);
+        return;
+    }
+#endif
     uint8_t *buf = (uint8_t *)_frontbufferBasePtr + _menu_draw_x_offset;
     uint16_t wrapRows;
     int16_t overflow;

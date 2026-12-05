@@ -1,3 +1,7 @@
+#ifdef SWOS_SDL_BUILD
+#include "player_profile.h"
+#endif
+#include "career_cards.h"
 /*
  * Amiga SWOS RE Project
  * SWOS Amiga C/68000 Reversed by Ben Baker (https://github.com/benbaker76)
@@ -399,6 +403,9 @@ static void AssignSimulatedGoalsToScorers(TeamFileEx *team, uint8_t *remapTable,
 
         /* Increment goal counter for this player */
         goalCounters[(uint8_t)d6]++;
+#ifdef SWOS_SDL_BUILD
+        PlayerHistory_Participant(team, (uint8_t)d6, 1);
+#endif
 
         /* Update player's per-stat-column goal count */
         PlayerFile *playerRec = &team->players[(uint8_t)d6];
@@ -454,7 +461,7 @@ static void ApplyRandomPlayerStatusAfterSim(TeamFileEx *team, uint8_t *remapTabl
 
         uint8_t cardsInj = playerRec->cardsInjuries;
         uint16_t d1 = cardsInj & 0x1C;  /* injury bits */
-        uint16_t cardBits = cardsInj & 0x03;
+        uint16_t cardBits = _gameType == 4 ? 0 : cardsInj & 0x03;
 
         /* Goalkeeper (d7==0) has much higher skip threshold */
         if (d7 == 0) {
@@ -559,7 +566,10 @@ static void ApplyRandomPlayerStatusAfterSim(TeamFileEx *team, uint8_t *remapTabl
             playerRec->cardsInjuries = val;
 
             val = playerRec->cardsInjuries;
-            val = (val & ~0x03) | (uint8_t)(cardBits & 0x03);
+            if (CareerCards_Active() && cardBits)
+                CareerCards_Record(PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal),
+                                   playerRec, cardBits);
+            val = (val & ~0x03) | (uint8_t)(_gameType == 4 ? 0 : cardBits);
             playerRec->cardsInjuries = val;
         }
 
@@ -745,7 +755,11 @@ static void BuildAvailablePlayersRemapAndMask(TeamFileEx *team, uint8_t *remapTa
         if (playerRec->cardsInjuries & 0xE0) continue;
 
         /* Check injury/card status based on inEditTactics */
-        if (!_inEditTactics) {
+        if (CareerCards_Active()) {
+            if (Career_PlayerUnavailableForTeam(PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal),
+                                                playerRec, -1))
+                continue;
+        } else if (!_inEditTactics) {
             uint8_t ci = playerRec->cardsInjuries;
             if ((ci & 0x1C) >= 8) continue;
         } else {
@@ -895,6 +909,18 @@ uint16_t ComputeOldPlayerSkillForViewResult(TeamFileEx *team, uint16_t goalsCoun
     return result;
 }
 
+#ifdef SWOS_SDL_BUILD
+static void recordSimulatedLineup(TeamFileEx *team, const uint8_t *remap)
+{
+    const uint8_t *order = team == &_careerTeam ? _currentMatchPlayers : team->team.playerNumbers;
+    for (unsigned i = 0; i < 11; ++i) {
+        PlayerHistory_Participant(team, order[i], 0);
+        if (order[i] < 32)
+            PlayerHistory_Participant(team, remap[order[i]], 0);
+    }
+}
+#endif
+
 /* ================================================================
  * CalculateViewResult — main entry point
  * ================================================================ */
@@ -930,6 +956,12 @@ void CalculateViewResult(DIYCompetition *ctx, uint16_t modeFlag,
                                       &team1AvailableCount, &team1AvailableMask);
     BuildAvailablePlayersRemapAndMask(team2, team2PlayerRemapTable,
                                       &team2AvailableCount, &team2AvailableMask);
+
+#ifdef SWOS_SDL_BUILD
+    PlayerHistory_FixtureGoalColumn(statColumnIndex);
+    recordSimulatedLineup(team1, team1PlayerRemapTable);
+    recordSimulatedLineup(team2, team2PlayerRemapTable);
+#endif
 
     /* Init player remap tables */
     InitPlayerRemapTableForTeam(team1, team1PlayerRemapTable);
@@ -2154,6 +2186,11 @@ uint32_t UpdatePlayerPositionAndReturnRole(TeamFileEx *team, uint16_t playerIdx)
     uint8_t *playerBase = (uint8_t *)team + (uint16_t)((uint16_t)slotIdx * PLAYERFILE_SIZE);
     /* Player file data starts after TeamFile header */
     PlayerFile *pf = (PlayerFile *)(playerBase + sizeof(TeamFile));
+    if (!TestRules_NoInjuriesCards() &&
+        CareerCards_Ban(PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal), pf)) {
+        _playerPositionsArray[d6] = 0;
+        return (uint32_t)((pf->positionAndFace & PF_POSITION_MASK) >> PF_POSITION_SHIFT) << 16;
+    }
 
     /* Check playerValuesDirty in TeamFile header */
     if (team->team.playerValuesDirty == TEAM_VALUES_CLEAN) {

@@ -37,6 +37,8 @@ int  SaveJson_FileIsJson(const uint8_t *filename);
  * error (caller shows the appropriate error menu). */
 int16_t SaveJson_WriteCareer(uint8_t *filename);
 int16_t SaveJson_LoadCareer (uint8_t *filename, const uint8_t *src, uint32_t src_size);
+/* Resolve listings after the modern sidecar roster has been restored. */
+void SaveJson_RestoreTransferList(void);
 
 int16_t SaveJson_WritePreset(uint8_t *filename);
 int16_t SaveJson_LoadPreset (uint8_t *filename, const uint8_t *src, uint32_t src_size);
@@ -50,6 +52,7 @@ int16_t SaveJson_WriteHighlights(uint8_t *filename);
 int16_t SaveJson_LoadHighlights (uint8_t *filename, const uint8_t *src, uint32_t src_size);
 
 int16_t SaveJson_WriteTactics(uint8_t *filename, const uint8_t *src, uint32_t src_size);
+int16_t SaveJson_DecodeTactics(const uint8_t *src, int src_size, uint8_t *dst, uint32_t dst_capacity);
 int16_t SaveJson_LoadTactics (uint8_t *filename, uint8_t *dst, uint32_t dst_capacity);
 
 /* Country/league byte from the last loaded career save's primary

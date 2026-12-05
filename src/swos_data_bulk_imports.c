@@ -116,7 +116,7 @@ uint8_t _editTacticsDirectionDeltaTable[16] = { 0x0, 0xFF, 0x1, 0xFF, 0x1, 0x0, 
  * .equ aliases for the 12 public symbols. */
 int8_t _euroChampFixtureData[28] = { 1, 0, 3, 2, 2, 1, 0, 3, 1, 3, 0, 2, 5, 10, 15, 20, 25, 30, 34, 38, 43, 48, 53, 58, 62, 66, 71, 76 };
 uint8_t _euroCupEligibleCompetitionIds[EURO_PLACES(17)] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-uint8_t _extensionsBuffer[180] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+uint32_t _extensionsBuffer[45] = { 0 };
 uint8_t _facesFrequency[4] = { 0x0, 0x0, 0x0, 0x0 };
 /* MOVED to careerFileBufferBuf overlay (see swos_globals_career_overlay.c): foreignMarketPlayers */
 // uint8_t foreignMarketPlayers[60];
@@ -134,7 +134,12 @@ uint8_t _fundsBuffer[100];
 /* 14 pairs of 2 pointers each — Amiga 4-byte slots → 112 B; on
  * 64-bit each slot is 8 B (total 224 B). Typed void *[28] so
  * the stride and storage size are both correct on each target. */
+#ifdef SWOS_ANDROID_BUILD
+#include "portrait_menu.h"
+void *_gameListArray[2 * PORTRAIT_CONTEST_ROWS] = { 0 };
+#else
 void *_gameListArray[28] = { 0 };
+#endif
 uint8_t _gameName[100];
 uint8_t _gameTime[4] = { 0 };
 int8_t _goalScoredChances[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0 };

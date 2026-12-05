@@ -579,6 +579,26 @@ static void v3_build_ai_national_team(uint16_t teamId, TeamFileEx *team, int fre
 }
 
 
+int ClassicNational_PlayerSource(const PlayerFile *player, unsigned *club, unsigned *slot)
+{
+    const V3ClubCandidate *match = NULL;
+    for (unsigned i = 0; i < v3_pool_count; ++i) {
+        const V3ClubCandidate *candidate = &v3_club_pool[i];
+        if (candidate->player.nationality != player->nationality ||
+            strncmp(candidate->player.playerName, player->playerName, sizeof player->playerName) ||
+            memcmp(&candidate->player.passing, &player->passing, 5))
+            continue;
+        if (match)
+            return 0;
+        match = candidate;
+    }
+    if (!match)
+        return 0;
+    *club = match->club;
+    *slot = match->slot;
+    return 1;
+}
+
 int ClassicNational_ProjectTeam(TeamFileEx *team, int fresh)
 {
     if (World_Current() != WORLD_9697 || !team)

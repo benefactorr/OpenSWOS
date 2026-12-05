@@ -1,4 +1,4 @@
-# OpenSWOS Career+ V4
+# OpenSWOS Career+ V5
 
 **Two football worlds. 1996/97 and 2026/27.**
 
@@ -6,12 +6,85 @@ OpenSWOS Career+ is an unofficial modification of OpenSWOS that significantly ex
 
 Players would grow older and retire, clubs would buy and sell footballers, national teams would change, new generations would emerge, and you could look back at decades of football history!
 
-V4 brings together all previous Career+ improvements into one unified game, with two playable databases: **1996/97 and 2026/27**.
+V5 brings together all previous Career+ improvements into one unified game, with two playable databases: **1996/97 and 2026/27**. It also brings players' profiles, histories, manager reputation, manager ageing, etc.
 
 Credits for 2026/27 database go to Aminta! He created the realistic league structures which was used here and allowed me to port it for this mod!
 https://github.com/aminta/swos-9697-mod
 
 For full credits, scroll below!
+
+## What's New in Career+ V5
+
+Career+ V5 introduces individual player profiles, persistent career statistics and a human manager progression system, alongside further improvements to AI squad management and career gameplay.
+
+### New in V5: Player Profiles and Manager Reputation
+
+![To access profiles, click on their heads!](docs/images/screenshots/Screenshot%202026-12-05%20080343.png)
+
+**To access profiles, click on their heads!**
+
+| Player Profiles | Player Career History |
+|:---:|:---:|
+| ![Player profile](docs/images/screenshots/Screenshot%202026-12-05%20093249.png) | ![Player profile](docs/images/screenshots/Screenshot%202026-12-05%20093222.png) |
+| **Player's profile** | **Player's profile** |
+
+| Enjoy your Modrić while you can! | Because he will retire soon! |
+|:---:|:---:|
+| ![Enjoy your Modrić while you can](docs/images/screenshots/Screenshot%202026-12-05%20092835.png) | ![Because he will retire soon](docs/images/screenshots/Screenshot%202026-12-05%20092912.png) |
+
+| Select your age! | Improve your reputation! |
+|:---:|:---:|
+| ![Select your age](docs/images/screenshots/Screenshot%202026-12-05%20080307.png) | ![Improve your reputation](docs/images/screenshots/Screenshot%202026-12-05%20080325.png) |
+
+### Player Profiles and Career Statistics
+
+- Individual player profiles accessible by selecting a player's head in squad menus.
+- Detailed player information, including age, nationality, position, club, value and attributes.
+- Persistent player appearance and goal statistics.
+- Individual club career histories, with appearances and goals recorded separately for each season.
+- Career history displayed in reverse chronological order, including the current club and season.
+- Career totals for appearances and goals.
+- Paginated career histories to accommodate long playing careers.
+- Player statistics and histories preserved through transfers, season transitions and save/load cycles.
+- Player profiles accessible when browsing clubs through View World or buying players directly from other clubs.
+
+### Human Manager Age and Reputation
+
+- Select your manager's starting age between 18 and 80 when beginning a career.
+- Managers age naturally with each completed season.
+- New five-star managerial reputation system.
+- Reputation develops gradually through experience, club and league prestige, domestic trophies and international achievements.
+- International success contributes significantly more to managerial reputation.
+- Reputation progression designed for long careers spanning 15 or more seasons.
+- Manager age and reputation displayed on the Management Record screen.
+- More frequent and prestigious national team job offers as managerial reputation increases.
+
+### AI and Career Improvements
+
+- Improved AI starting eleven selection based on player attributes, positional suitability and availability.
+- Better utilisation of reserve players in expanded squads.
+- Increased generation of new RES/TRIAL players.
+- Improved team strength calculations for background competitions, reflecting current squads and player transfers.
+- Improved handling of RES/TRIAL and loan players when the human manager changes clubs in the 2026/27 database.
+- New loading screen with progress information during end-of-season processing.
+
+### Other Improvements and Fixes
+
+- Improved squad menu navigation and player selection.
+- Dedicated navigation buttons for browsing reserve players.
+- Fixed player selection issues when adding players to the transfer list.
+- Restored original player head functionality in transfer listing and pre-match menus.
+- Improved player profile layouts, column headers and pagination.
+- Further Android portrait interface improvements.
+- Various gameplay, interface, performance and stability fixes.
+
+Career+ V5 continues to build upon the original SWOS experience, preserving its distinctive gameplay and interface while introducing greater depth, continuity and realism to long-term football management.
+
+Available for both the 1996/97 and 2026/27 career databases.
+
+## 📱 Android Beta!
+
+OpenSWOS Career+ is now also available on Android! The Android beta comes with two versions: **Classic Mode**, preserving the traditional SWOS landscape interface, and **Portrait Mode**, specifically designed for a more comfortable career management experience on mobile devices. Portrait Mode makes browsing squads, managing transfers, viewing player profiles and navigating career menus easier on your phone. Both versions include the Career+ features and support the 1996/97 and 2026/27 football worlds. Please bear in mind that the Android release is still in beta, so feedback and bug reports are particularly welcome!
 
 ## 🌍 Two Football Worlds: 1996/97 and 2026/27
 
@@ -126,6 +199,8 @@ Both Improved AI and three-button gameplay can be switched on or off through the
 
 ## 📸 Screenshots
 
+
+
 ### Career Worlds, National Teams and Gameplay
 
 | | |
@@ -161,7 +236,7 @@ Both Improved AI and three-button gameplay can be switched on or off through the
 
 ## 🔧 Development Status
 
-OpenSWOS Career+ V4 is an **unofficial, experimental modification**. It introduces extensive changes to the original career systems, and some features are still being tested and refined.
+OpenSWOS Career+ V5 is an **unofficial, experimental modification**. It introduces extensive changes to the original career systems, and some features are still being tested and refined.
 
 The two databases differ in their underlying structures, so certain squad and competition features may behave differently between the 1996/97 and 2026/27 worlds.
 

@@ -2,6 +2,7 @@
 #include "swos_age_identity_log.h"
 #include "swos_ai_identity_journal.h"
 #include "swos_identity_runtime.h"
+#include "player_profile.h"
 #include "swos_identity_seed.h"
 #include "ai_career_pool_capacity.h"
 #include "world.h"
@@ -11,6 +12,9 @@
 #include "rnc.h"
 #include "competition_data.h"
 #include "career_teams.h"
+#include "career_params.h"
+#include "transfer_market.h"
+#include "teams.h"
 #include "swos_io.h"
 #include "menu_dialog.h"
 #include <stdio.h>
@@ -25,6 +29,7 @@ extern uint8_t _seasonPlaying;
 extern uint16_t _pendingForeignPlayerCount, _lastLoadedExtNumber;
 extern uint8_t _viewRandomPhase;
 extern TeamFileEx *GetTeamPointer(uint16_t teamId);
+extern TeamFileEx *ClassicCareer_CachedTeam(uint16_t teamId);
 extern void SWOS_AgesResetCareer(void);
 extern void SWOS_AgesAdvanceOneSeason(void);
 #define SWOS_AI_LOG(...) do { \
@@ -50,8 +55,6 @@ typedef struct SWOS_AI_P3Club {
     uint64_t cooldownKeys[16];
     /* The first eleven DISPLAY positions come from playerNumbers, not
      * physical player slots 0..10. Keep the TEAM file permutation. */
-    uint8_t lineupSlots[16];
-    uint8_t lineupValid;
     uint8_t usedSlots[16];
     uint8_t requested;
     uint8_t completed;
@@ -550,6 +553,9 @@ static void SWOS_IdentityBootstrapExpandedTeams(void);
 unsigned SWOS_ManualIdentityIsTouched(unsigned,unsigned);
 unsigned SWOS_ManualIdentityAge(unsigned,unsigned,unsigned*,unsigned*);
 static uint16_t s_identity_club_sources[65536];
+static uint8_t s_identity_country_loaded[80];
+static uint32_t s_generated_slots[65536];
+static uint32_t s_manual_slots[65536];
 void SWOS_IdentityRegisterClub(unsigned club,unsigned file,unsigned record)
 {
     if(club>65535u || file>255u || record>255u)return;
@@ -580,7 +586,8 @@ unsigned SWOS_IdentityAgeForClub(unsigned club,unsigned slot,unsigned *age,unsig
     if(!age||!id||club>65535u||slot>SWOS_GENERATED_ID_MAX_SLOT)return 0;
     /* Generated and manual identities cover the full squad. Canonical
      * TEAM records only cover the original 16 physical slots. */
-    { unsigned gen[4];
+    if (s_generated_slots[club] & (UINT32_C(1) << slot)) {
+      unsigned gen[4];
       extern unsigned SWOS_GeneratedIdentityCount(void);
       extern unsigned SWOS_GeneratedIdentityGet(unsigned,unsigned [4]);
       for(unsigned gi=0;gi<SWOS_GeneratedIdentityCount();gi++)
@@ -595,9 +602,11 @@ unsigned SWOS_IdentityAgeForClub(unsigned club,unsigned slot,unsigned *age,unsig
      * After loading a career, restore the managed club mapping on demand
      * before reading its canonical player ages. Individual manual-transfer
      * slots were checked above and remain authoritative. */
-    if(!v && club==(unsigned)_selTeamNumber){
+    if (!v && (club >> 8) < 80 && !s_identity_country_loaded[club >> 8]) {
         SWOS_IdentityResolveClub(club);
         v=s_identity_club_sources[club];
+        if (SWOS_ManualIdentityIsTouched(club, slot))
+            return SWOS_ManualIdentityAge(club, slot, age, id);
     }
     /* Human-team compatibility for legacy saves whose runtime TEAM source
      * mapping is unavailable. Canonical retirement replacements are stored
@@ -648,6 +657,8 @@ typedef struct { unsigned club,slot,id,age,source; } SWOS_ManualIdentity;
 static SWOS_ManualIdentity *s_manual_ids;
 static unsigned s_manual_count,s_manual_capacity;
 static int SWOS_ManualFind(unsigned club,unsigned slot){
+    if (club > UINT16_MAX || slot >= 32 || !(s_manual_slots[club] & (UINT32_C(1) << slot)))
+        return -1;
     for(unsigned i=0;i<s_manual_count;i++)if(s_manual_ids[i].club==club&&s_manual_ids[i].slot==slot)return (int)i;
     return -1;
 }
@@ -660,7 +671,9 @@ static int SWOS_ManualPut(unsigned club,unsigned slot,unsigned id,unsigned age,u
         void *mem=realloc(s_manual_ids,(size_t)cap*sizeof(*s_manual_ids));
         if(!mem)return 0;s_manual_ids=mem;s_manual_capacity=cap;
     }
-    s_manual_ids[s_manual_count++]=(SWOS_ManualIdentity){club,slot,id,age,source};return 1;
+    s_manual_ids[s_manual_count++]=(SWOS_ManualIdentity){club,slot,id,age,source};
+    s_manual_slots[club] |= UINT32_C(1) << slot;
+    return 1;
 }
 /* Expanded TEAM files can have real original players which were added after
  * the 1996 canonical identity seed was generated. The seed's key ordering
@@ -794,6 +807,9 @@ unsigned SWOS_ManualIdentityRestore(const unsigned *rows,unsigned count){
         items[i]=(SWOS_ManualIdentity){club,slot,id,age,source};
     }
     free(s_manual_ids);s_manual_ids=items;s_manual_count=s_manual_capacity=count;
+    memset(s_manual_slots, 0, sizeof s_manual_slots);
+    for (unsigned i = 0; i < count; ++i)
+        s_manual_slots[items[i].club] |= UINT32_C(1) << items[i].slot;
     swos_age_log("MANUAL_ID_LOAD","count=%u valid=1",count);return 1;
 }
 /* Manual slots override canonical lookup, including tombstones. */
@@ -959,6 +975,7 @@ unsigned SWOS_GeneratedIdentityCreate(unsigned team,unsigned slot,unsigned age){
     }
     unsigned id=s_identity_next_id++;
     s_generated[s_generated_count++]=(SWOS_GeneratedIdentity){team,slot,id,age};
+    s_generated_slots[team] |= UINT32_C(1) << slot;
     swos_age_log("GENERATED_ID_CREATE","team=%04X slot=%u id=%u age=%u count=%u",team,slot,id,age,s_generated_count);
     return id;
 }
@@ -990,6 +1007,7 @@ unsigned SWOS_GeneratedIdentityMove(unsigned from_team,unsigned from_slot,unsign
     if(found<s_generated_count&&s_generated[found].team==from_team&&s_generated[found].slot==from_slot){
         unsigned id=s_generated[found].id;
         s_generated[found].team=to_team;s_generated[found].slot=to_slot;
+        s_generated_slots[to_team] |= UINT32_C(1) << to_slot;
         swos_age_log("GENERATED_ID_MOVE","from=%04X:%u to=%04X:%u id=%u retired=%u",from_team,from_slot,to_team,to_slot,id,retired);
         return id;
     }
@@ -1005,8 +1023,10 @@ static void SWOS_GeneratedIdentityAISwap(unsigned teamA,unsigned slotA,
         if(s_generated[i].team==teamA&&s_generated[i].slot==slotA)a=(int)i;
         if(s_generated[i].team==teamB&&s_generated[i].slot==slotB)b=(int)i;
     }
-    if(a>=0){s_generated[a].team=teamB;s_generated[a].slot=slotB;}
-    if(b>=0){s_generated[b].team=teamA;s_generated[b].slot=slotA;}
+    if(a>=0){s_generated[a].team=teamB;s_generated[a].slot=slotB;
+        s_generated_slots[teamB] |= UINT32_C(1) << slotB;}
+    if(b>=0){s_generated[b].team=teamA;s_generated[b].slot=slotA;
+        s_generated_slots[teamA] |= UINT32_C(1) << slotA;}
     if(a>=0||b>=0)swos_age_log("GENERATED_ID_AI_SWAP",
         "team_a=%04X slot_a=%u team_b=%04X slot_b=%u generated_a=%u generated_b=%u",
         teamA,slotA,teamB,slotB,(unsigned)(a>=0),(unsigned)(b>=0));
@@ -1201,6 +1221,9 @@ unsigned SWOS_GeneratedIdentityRestore(const unsigned *rows,unsigned count,unsig
         candidate[i]=(SWOS_GeneratedIdentity){team,slot,id,age};
     }
     free(s_generated);s_generated=candidate;s_generated_count=s_generated_capacity=count;
+    memset(s_generated_slots, 0, sizeof s_generated_slots);
+    for (unsigned i = 0; i < count; ++i)
+        s_generated_slots[candidate[i].team] |= UINT32_C(1) << candidate[i].slot;
     s_identity_next_id=next_id;return 1;
 }
 
@@ -1301,6 +1324,9 @@ void SWOS_IdentityClear(void)
     free(s_manual_ids);s_manual_ids=NULL;s_manual_count=s_manual_capacity=0;
     s_identity_next_id=1;s_identity_faults=0;
     memset(s_identity_club_sources,0,sizeof(s_identity_club_sources));
+    memset(s_identity_country_loaded, 0, sizeof s_identity_country_loaded);
+    memset(s_generated_slots, 0, sizeof s_generated_slots);
+    memset(s_manual_slots, 0, sizeof s_manual_slots);
 }
 static void SWOS_IdentityApplyCsvOverrides(void);
 unsigned SWOS_IdentitySeed(void)
@@ -1600,6 +1626,8 @@ static int SWOS_AI_P3Swap(SWOS_AI_P3Club *a, unsigned sa,
         swos_age_log("AI_ID_JOURNAL_FAIL", "file_a=%u rec_a=%u file_b=%u rec_b=%u",
                      a->sourceFile, a->sourceRecord, b->sourceFile, b->sourceRecord);
 
+    PlayerHistory_ClassicMoveNamed(idA, a->id, a->name, b->id, b->name, &pa, 0);
+    PlayerHistory_ClassicMoveNamed(idB, b->id, b->name, a->id, a->name, &pb, 0);
     unsigned syncedA = Career_SyncClubPlayerCopies(a->id, sa, &pb);
     unsigned syncedB = Career_SyncClubPlayerCopies(b->id, sb, &pa);
     SWOS_AI_LOG("[SWOS AI CACHE] sync %04X:%u cached=%u; %04X:%u cached=%u\n",
@@ -1610,125 +1638,6 @@ static int SWOS_AI_P3Swap(SWOS_AI_P3Club *a, unsigned sa,
                  (unsigned)a->id, sa, (unsigned)b->id, sb, syncedA, syncedB);
     a->usedSlots[sa] = b->usedSlots[sb] = 1;
     return 1;
-}
-
-/* After AI transfers, make sure a more valuable substitute is not left on
- * the bench behind a weaker player in exactly the same position. The first
- * eleven entries of playerNumbers are the starters, NOT physical slots 0..10.
- * Never run
- * this for the human club. Use actual game market values, not price indices.
- *
- * Unlike a visual reordering, this is a physical two-slot swap: foreign
- * overrides, all live cache copies, canonical/manual/generated identities and
- * the exchange journal must move together so age and transfer history follow
- * the footballer. No new save fields are required. */
-static int SWOS_AI_P3PromoteSubstitute(SWOS_AI_P3Club *club,
-                                        unsigned starter, unsigned substitute)
-{
-    if (!club || !club->lineupValid || club->id == _selTeamNumber ||
-        starter >= 16u || substitute >= 16u || starter == substitute)
-        return 0;
-    PlayerFile first = club->players[starter];
-    PlayerFile bench = club->players[substitute];
-    if (!SWOS_AI_P3IsValid(first) || !SWOS_AI_P3IsValid(bench) ||
-        SWOS_AI_P3Position(first) != SWOS_AI_P3Position(bench) ||
-        SWOS_AI_P3Value(bench) <= SWOS_AI_P3Value(first)) return 0;
-    /* RES/TRIAL is a status rather than a bench ordering. Do not force such
-     * players into the starting team before the game promotes them. */
-    if ((uint8_t)bench.form == PLAYER_FORM_RESERVE ||
-        (uint8_t)bench.form == PLAYER_FORM_TRIALIST) return 0;
-    unsigned firstIndex = SWOS_AI_P3OverrideIndex(club->id, starter);
-    unsigned benchIndex = SWOS_AI_P3OverrideIndex(club->id, substitute);
-    unsigned count = _numForeignMarketPlayers2;
-    unsigned needed = (firstIndex == count) + (benchIndex == count);
-    if (count + needed > SWOS_AI_CAREER_POOL_CAPACITY) return 0;
-    /* As with international AI exchanges, do not physically reorder a
-     * line-up unless BOTH source slots exist in the canonical seed. A
-     * missing slot would leave its player age at the previous position. */
-    if (SWOS_AI_P3HasGeneratedSlot(club->id,starter) ||
-        SWOS_AI_P3HasGeneratedSlot(club->id,substitute)) return 0;
-    unsigned ageStart=0,idStart=0,ageSub=0,idSub=0;
-    if (!SWOS_IdentitySeed() ||
-        !SWOS_IdentityAgeForClub(club->id,starter,&ageStart,&idStart) ||
-        !SWOS_IdentityAgeForClub(club->id,substitute,&ageSub,&idSub) ||
-        !idStart || !idSub || idStart==idSub) {
-        swos_age_log("LINEUP_SWAP_UNMAPPED_REJECT",
-            "club=%04X file=%u rec=%u start=%u bench=%u",
-            club->id, club->sourceFile, club->sourceRecord, starter, substitute);
-        return 0;
-    }
-    if (!SWOS_ManualIdentityAISwap(club->id,starter,club->id,substitute)) {
-        swos_age_log("LINEUP_SWAP_IDENTITY_ABORT",
-            "club=%04X starter=%u substitute=%u",
-            club->id,starter,substitute);
-        return 0;
-    }
-    if (firstIndex == count && benchIndex == count) ++benchIndex;
-    SWOS_AI_P3WriteOverrideAt(club->id, starter, bench, firstIndex);
-    SWOS_AI_P3WriteOverrideAt(club->id, substitute, first, benchIndex);
-    club->players[starter] = bench;
-    club->players[substitute] = first;
-    SWOS_GeneratedIdentityAISwap(club->id, starter, club->id, substitute);
-
-    int bothCanonical=SWOS_IdentityFind(((uint32_t)club->sourceFile<<12)|
-                      ((uint32_t)club->sourceRecord<<4)|starter)>=0 &&
-                      SWOS_IdentityFind(((uint32_t)club->sourceFile<<12)|
-                      ((uint32_t)club->sourceRecord<<4)|substitute)>=0;
-    if (bothCanonical && !SWOS_IdentitySwap(club->sourceFile, club->sourceRecord, starter,
-                                             club->sourceFile, club->sourceRecord, substitute))
-        swos_age_log("IDENTITY_LINEUP_SWAP_FAIL", "club=%04X start=%u bench=%u",
-                     club->id, starter, substitute);
-    if (!SWOS_AI_IdentityJournalAdd(club->sourceFile, club->sourceRecord, starter,
-                                    club->sourceFile, club->sourceRecord, substitute))
-        swos_age_log("LINEUP_ID_JOURNAL_FAIL", "club=%04X start=%u bench=%u",
-                     club->id, starter, substitute);
-    Career_SyncClubPlayerCopies(club->id, starter, &bench);
-    Career_SyncClubPlayerCopies(club->id, substitute, &first);
-    club->usedSlots[starter] = club->usedSlots[substitute] = 1;
-    SWOS_AI_LOG("[SWOS AI LINEUP] PROMOTE club=%s [%04X] start=%u bench=%u position=%u starter_value=%u substitute_value=%u\n",
-                club->name, club->id, starter, substitute,
-                SWOS_AI_P3Position(bench), SWOS_AI_P3Value(first),
-                SWOS_AI_P3Value(bench));
-    return 1;
-}
-
-/* Greedy strictly improving swaps. Each promotion increases the value of
- * the starting eleven; there are at most five promoted bench players. */
-static unsigned SWOS_AI_P3OptimiseLineup(SWOS_AI_P3Club *club)
-{
-    if (!club || !club->lineupValid) return 0;
-    unsigned changes = 0;
-    for (;;) {
-        unsigned bestStarter = 16u, bestBench = 16u, bestGain = 0;
-        for (unsigned startingIndex = 0; startingIndex < 11u; ++startingIndex) {
-            unsigned s = club->lineupSlots[startingIndex];
-            const PlayerFile *first = &club->players[s];
-            if (!SWOS_AI_P3IsValid(*first)) continue;
-            unsigned firstValue = SWOS_AI_P3Value(*first);
-            for (unsigned benchIndex = 11u; benchIndex < 16u; ++benchIndex) {
-                unsigned b = club->lineupSlots[benchIndex];
-                const PlayerFile *bench = &club->players[b];
-                if (!SWOS_AI_P3IsValid(*bench) ||
-                    (uint8_t)bench->form == PLAYER_FORM_RESERVE ||
-                    (uint8_t)bench->form == PLAYER_FORM_TRIALIST ||
-                    SWOS_AI_P3Position(*first) != SWOS_AI_P3Position(*bench))
-                    continue;
-                unsigned benchValue = SWOS_AI_P3Value(*bench);
-                if (benchValue > firstValue && benchValue - firstValue > bestGain) {
-                    bestGain = benchValue - firstValue;
-                    bestStarter = s;
-                    bestBench = b;
-                }
-            }
-        }
-        if (!bestGain || !SWOS_AI_P3PromoteSubstitute(club, bestStarter, bestBench))
-            break;
-        ++changes;
-        /* A substitute can only enter the first eleven once. Guard against
-         * corrupted values or unexpectedly cyclic roster metadata. */
-        if (changes >= 5u) break;
-    }
-    return changes;
 }
 
 static unsigned SWOS_AI_P3AuditSlot(uint16_t id, unsigned slot,
@@ -1971,11 +1880,12 @@ static void SWOS_IdentityResolveClub(unsigned club)
     if(!snapshot)return;
     uint16_t count=0;
     if(SWOS_AI_P3ReadCountry(country,snapshot,cap,&count)){
+        s_identity_country_loaded[country] = 1;
         const TeamFileEx *teams=(const TeamFileEx*)(snapshot+2);
         for(unsigned i=0;i<count;i++){
             if(teams[i].team.countryNumber!=country)continue;
             unsigned id=(country<<8)|(uint8_t)teams[i].team.teamOrdinal;
-            if(id==club){SWOS_IdentityRegisterClub(id,country,i);break;}
+            SWOS_IdentityRegisterClub(id,country,i);
         }
     }
     free(snapshot);
@@ -2023,71 +1933,6 @@ static void SWOS_IdentityBootstrapExpandedTeams(void)
 /* A saved career may have changed a club's displayed starting XI.
  * The asset TEAM.NNN ordering is not authoritative once selectedTeams or
  * the TMD career cache contains an updated playerNumbers permutation. */
-static int SWOS_AI_P3ValidLineup(const uint8_t *slots)
-{
-    uint16_t seen = 0;
-    for (unsigned i = 0; i < 16u; ++i) {
-        unsigned slot = slots[i];
-        if (slot >= 16u || (seen & (uint16_t)(1u << slot))) return 0;
-        seen |= (uint16_t)(1u << slot);
-    }
-    return 1;
-}
-
-static void SWOS_AI_P3CopyCareerLineup(SWOS_AI_P3Club *club)
-{
-    extern uint16_t _numSelectedTeams, _careerFileBuffer, _currentTeamNumber;
-    extern uint8_t _tmdFileBuffer[], _currentTeam[];
-    const TeamFileEx *chosen = NULL;
-    const char *source = "TEAM";
-    /* Current cached team is the authoritative record when present. */
-    if (_currentTeamNumber == club->id) {
-        const TeamFileEx *t = (const TeamFileEx *)_currentTeam;
-        if (PACK_BE_U16(t->team.countryNumber,t->team.teamOrdinal) == club->id &&
-            SWOS_AI_P3ValidLineup(t->team.playerNumbers)) {
-            chosen = t;
-            source = "CURRENT";
-        }
-    }
-    /* Selected-team records have priority over season TMD copies, matching
-     * the usual GetTeamPointer lookup precedence. */
-    if (!chosen) {
-        unsigned n = _numSelectedTeams < 100u ? _numSelectedTeams : 100u;
-        for (unsigned i = 0; i < n; ++i) {
-            const TeamFileEx *t = &_selectedTeams[i];
-            if (PACK_BE_U16(t->team.countryNumber,t->team.teamOrdinal) == club->id &&
-                SWOS_AI_P3ValidLineup(t->team.playerNumbers)) {
-                chosen = t;
-                source = "SELECTED";
-                break;
-            }
-        }
-    }
-    if (!chosen) {
-        const TeamFileEx *tmd = (const TeamFileEx *)_tmdFileBuffer;
-        unsigned n = _careerFileBuffer < 128u ? _careerFileBuffer : 128u;
-        for (unsigned i = 0; i < n; ++i) {
-            const TeamFileEx *t = &tmd[i];
-            if (PACK_BE_U16(t->team.countryNumber,t->team.teamOrdinal) == club->id &&
-                SWOS_AI_P3ValidLineup(t->team.playerNumbers)) {
-                chosen = t;
-                source = "TMD";
-                break;
-            }
-        }
-    }
-    if (chosen) memcpy(club->lineupSlots, chosen->team.playerNumbers, 16);
-    club->lineupValid = SWOS_AI_P3ValidLineup(club->lineupSlots);
-    if (club->id == 0x1400u || (chosen &&
-        memcmp(chosen->team.playerNumbers, club->lineupSlots,16))) {
-        SWOS_AI_LOG("[SWOS AI LINEUP] ORDER club=%s [%04X] source=%s valid=%u starters=%u,%u,%u bench=%u,%u,%u,%u,%u\n",
-            club->name,club->id,source,(unsigned)club->lineupValid,
-            club->lineupSlots[8],club->lineupSlots[9],club->lineupSlots[10],
-            club->lineupSlots[11],club->lineupSlots[12],club->lineupSlots[13],
-            club->lineupSlots[14],club->lineupSlots[15]);
-    }
-}
-
 static unsigned SWOS_AI_P3Collect(SWOS_AI_P3Club *clubs)
 {
     extern MarketPlayer _careerForeignMarketPlayers[];
@@ -2138,11 +1983,8 @@ static unsigned SWOS_AI_P3Collect(SWOS_AI_P3Club *clubs)
             memcpy(dst->name, team->team.teamName, 17);
             dst->name[17] = 0;
             memcpy(dst->players, team->players, sizeof(dst->players));
-            memcpy(dst->lineupSlots, team->team.playerNumbers,
-                   sizeof(dst->lineupSlots));
             /* Reuse the career's actual displayed lineup, not the original
              * TEAM file permutation that may have changed during play. */
-            SWOS_AI_P3CopyCareerLineup(dst);
             for (unsigned k = 0; k < _numForeignMarketPlayers2; k++) {
                 const MarketPlayer *p = &_careerForeignMarketPlayers[k];
                 const uint8_t *bytes = (const uint8_t *)&p->teamId;
@@ -2159,73 +2001,6 @@ static unsigned SWOS_AI_P3Collect(SWOS_AI_P3Club *clubs)
     qsort(clubs, clubCount, sizeof(*clubs), SWOS_AI_P3Cmp);
     SWOS_AI_LOG("[SWOS AI WORLD D3] AFTER sorting clubs=%u\n", clubCount);
     return clubCount;
-}
-
-/* A human-to-AI sale uses the ordinary transfer market rather than the
- * seasonal AI-to-AI exchange pass. Optimise that one receiving club after
- * the sale, using the exact same safe player/identity/market-pool swap code
- * as the seasonal AI optimiser. Read its original TEAM record separately;
- * overlay the current career pool so the newly purchased player is present.
- * No global world transfer run or new career state is required. */
-void SWOS_AI_OptimiseClubAfterHumanSale(unsigned teamId)
-{
-    extern MarketPlayer _careerForeignMarketPlayers[];
-    if (teamId == (unsigned)_selTeamNumber || teamId > 0x4FFFu ||
-        SWOS_AI_P3MissingCountry(teamId >> 8)) return;
-    unsigned country = teamId >> 8;
-    const size_t size = 2u + 93u * sizeof(TeamFileEx);
-    uint8_t *raw = malloc(size);
-    if (!raw) {
-        SWOS_AI_LOG("[SWOS AI LINEUP] HUMAN_SALE_SKIP club=%04X reason=allocation\n", teamId);
-        return;
-    }
-    uint16_t count = 0;
-    if (!SWOS_AI_P3ReadCountry(country, raw, size, &count)) {
-        SWOS_AI_LOG("[SWOS AI LINEUP] HUMAN_SALE_SKIP club=%04X reason=team_file\n", teamId);
-        free(raw);
-        return;
-    }
-    SWOS_AI_P3Club *club = calloc(1, sizeof(*club));
-    if (!club) { free(raw); return; }
-    const TeamFileEx *teams = (const TeamFileEx *)(raw + 2);
-    int found = 0;
-    for (unsigned i = 0; i < count; ++i) {
-        const TeamFileEx *team = &teams[i];
-        if (team->team.countryNumber != country ||
-            team->team.teamOrdinal != (uint8_t)teamId) continue;
-        club->id = (uint16_t)teamId;
-        club->sourceFile = (uint8_t)country;
-        club->sourceRecord = (uint8_t)i;
-        club->country = (uint8_t)country;
-        club->league = team->team.league;
-        memcpy(club->name, team->team.teamName, 17);
-        club->name[17] = 0;
-        memcpy(club->players, team->players, sizeof(club->players));
-        memcpy(club->lineupSlots, team->team.playerNumbers, sizeof(club->lineupSlots));
-        SWOS_IdentityRegisterClub(teamId, country, i);
-        SWOS_AI_P3CopyCareerLineup(club);
-        for (unsigned k = 0; k < _numForeignMarketPlayers2; ++k) {
-            const MarketPlayer *entry = &_careerForeignMarketPlayers[k];
-            if (SWOS_AI_P3OverrideMatches(entry, (uint16_t)teamId,
-                                           (unsigned)(uint8_t)entry->playerOrdinal) &&
-                entry->playerOrdinal >= 0 && entry->playerOrdinal < 16)
-                club->players[(unsigned)entry->playerOrdinal] = entry->player;
-        }
-        found = 1;
-        break;
-    }
-    free(raw);
-    if (found && club->lineupValid) {
-        unsigned promoted = SWOS_AI_P3OptimiseLineup(club);
-        SWOS_AI_LOG("[SWOS AI LINEUP] HUMAN_SALE club=%04X promotions=%u valid=1\n",
-                    teamId, promoted);
-        swos_age_log("HUMAN_SALE_LINEUP", "club=%04X promotions=%u",
-                     teamId, promoted);
-    } else {
-        SWOS_AI_LOG("[SWOS AI LINEUP] HUMAN_SALE_SKIP club=%04X reason=%s\n",
-                    teamId, found ? "invalid_lineup" : "club_not_found");
-    }
-    free(club);
 }
 
 /* An exact position and currency-value match must always hold. Requested
@@ -2720,6 +2495,7 @@ managed_identity_ready:
             if(_currentTeamNumber==team)
                 ((TeamFileEx *)_currentTeam)->players[slot]=youth;
         }
+        PlayerHistory_RetireClassic(prior, team, &retiringPlayer);
         if(!SWOS_RetiredIdentityAppend(prior,season,age,team,
                                        (unsigned)(uint8_t)youth.nationality))
             swos_age_log("RETIRE_HISTORY_FAIL","id=%u club=%04X",prior,team);
@@ -2737,6 +2513,37 @@ managed_identity_ready:
     swos_age_log("RETIRE_LIVE_MANAGED",
         "season=%u club=%04X inspected=%u eligible=%u retired=%u replacements=%u transferred=%u generated=%u skipped=%u registry_valid=%u scope=verified_32_slots",
         season,team,inspected,eligible,retired,retired,transferred,generatedRetired,skipped,SWOS_IdentityCheck());
+}
+
+static void addClassicAITrialists(SWOS_AI_P3Club *club, uint32_t seed)
+{
+    const TeamFileEx *live = ClassicCareer_CachedTeam(club->id);
+    unsigned added = 0;
+    for (unsigned slot = 0; slot < 16 && added < CAREER_AI_TRIAL_INTAKE; ++slot) {
+        const uint8_t name = (uint8_t)club->players[slot].playerName[0];
+        const uint8_t liveName = live ? (uint8_t)live->players[slot].playerName[0] : 0;
+        if ((name && name != 255) || (liveName && liveName != 255) ||
+            SWOS_ManualFind(club->id, slot) >= 0 ||
+            (s_generated_slots[club->id] & (UINT32_C(1) << slot)))
+            continue;
+        const unsigned override = SWOS_AI_P3OverrideIndex(club->id, slot);
+        if ((override == _numForeignMarketPlayers2 &&
+             _numForeignMarketPlayers2 >= SWOS_AI_CAREER_POOL_CAPACITY) ||
+            s_identity_next_id >= 4000000u)
+            break;
+        if (!SWOS_GeneratedIdentityCreate(club->id, slot, 17))
+            break;
+        PlayerFile trial = {0};
+        trial.shirtNumber = (int8_t)(slot + 1);
+        trial.positionAndFace = (uint8_t)(CareerParams_TrialPosition(
+            SWOS_RetirementRandom(&seed) >> 24) << PF_POSITION_SHIFT);
+        Career_GenerateTrialistRecord(club->id, slot, &trial, club->players);
+        trial.form = (int8_t)PLAYER_FORM_TRIALIST;
+        SWOS_AI_P3WriteOverrideAt(club->id, slot, trial, override);
+        club->players[slot] = trial;
+        Career_SyncClubPlayerCopies(club->id, slot, &trial);
+        ++added;
+    }
 }
 
 static void SWOS_RetirementLiveAI(unsigned season)
@@ -2864,6 +2671,7 @@ static void SWOS_RetirementLiveAI(unsigned season)
             SWOS_AI_P3WriteOverrideAt(club->id,slot,youth,override);
             club->players[slot]=youth;
             Career_SyncClubPlayerCopies(club->id, slot, &youth);
+            PlayerHistory_RetireClassic(old, club->id, &retiringPlayer);
             if(!SWOS_RetiredIdentityAppend(old,season,age,club->id,
                                            (unsigned)(uint8_t)youth.nationality))
                 swos_age_log("RETIRE_HISTORY_FAIL","id=%u club=%04X",old,club->id);
@@ -2879,6 +2687,7 @@ static void SWOS_RetirementLiveAI(unsigned season)
                 (unsigned)(uint8_t)youth.nationality,SWOS_AI_P3Position(youth),
                 (unsigned)(manualIndex>=0),(unsigned)(generatedIndex>=0));
         }
+        addClassicAITrialists(club, (season * 2654435761u) ^ club->id);
     }
     swos_age_log("RETIRE_LIVE_AI",
         "season=%u clubs=%u inspected=%u eligible=%u retired=%u replacements=%u generated=%u manual=%u tombstones=%u overlaps=%u skipped=%u capacity_skips=%u registry_valid=%u recovered_generated=%u generated_with_tombstone=%u missing_identity=%u mirrored_claims=%u",
@@ -3127,6 +2936,8 @@ static void SWOS_AI_RealTransferTest(void)
     }
     unsigned cooldownRejected = 0;
     for (unsigned oi = 0; oi < clubCount; oi++) {
+        if (!(oi & 15))
+            MenuDialog_SeasonPulse();
         unsigned i = order[oi];
         SWOS_AI_P3Club *a = &clubs[i];
         unsigned tries = 0;
@@ -3200,13 +3011,6 @@ static void SWOS_AI_RealTransferTest(void)
         }
     }
 finished:
-    unsigned lineupPromotions = 0, lineupClubs = 0;
-    for (unsigned i = 0; i < clubCount; ++i) {
-        unsigned promotions = SWOS_AI_P3OptimiseLineup(&clubs[i]);
-        if (promotions) { ++lineupClubs; lineupPromotions += promotions; }
-    }
-    SWOS_AI_LOG("[SWOS AI LINEUP] SUMMARY clubs_promoted=%u promotions=%u\n",
-                lineupClubs, lineupPromotions);
     unsigned auditSlots=0, auditCache=0, auditFailures=0;
     for(unsigned i=0;i<clubCount;i++) {
         for(unsigned s=0;s<16;s++) {
@@ -3295,6 +3099,7 @@ typedef enum {
 static struct {
     char name[23];
     unsigned age;
+    uint8_t positionAndFace;
     ClassicRetirementKind kind;
 } classicRetirementRows[32];
 static unsigned classicRetirementCount;
@@ -3336,6 +3141,7 @@ static void recordClassicRetirement(const PlayerFile *player, unsigned age,
     snprintf(classicRetirementRows[i].name, sizeof classicRetirementRows[i].name,
              "%.22s", player->playerName);
     classicRetirementRows[i].age = age;
+    classicRetirementRows[i].positionAndFace = player->positionAndFace;
     classicRetirementRows[i].kind = kind;
 }
 
@@ -3370,6 +3176,11 @@ static void showClassicRetirementNews(ClassicRetirementKind kind, const char *ti
             if (kind == NATIONAL_UNAVAILABLE)
                 used += (size_t)snprintf(text + used, sizeof text - used,
                                         "%s|", classicRetirementRows[row].name);
+            else if (kind == NATIONAL_RETIREMENT)
+                used += (size_t)snprintf(text + used, sizeof text - used, "%s  %s  (AGE %u)|",
+                                        classicRetirementRows[row].name,
+                                        PlayerPositionAbbreviation(classicRetirementRows[row].positionAndFace),
+                                        classicRetirementRows[row].age);
             else
                 used += (size_t)snprintf(text + used, sizeof text - used, "%s  (AGE %u)|",
                                         classicRetirementRows[row].name, classicRetirementRows[row].age);
@@ -3395,8 +3206,10 @@ void ClassicCareer_AdvancePlayers(void)
     classicRetirementCount = 0;
     SWOS_IdentityPrepareSave();
     SWOS_ManualIdentityPrepareSave();
+    MenuDialog_SeasonStage("PROCESSING RETIREMENTS AND REPLACEMENTS");
     SWOS_RetirementDryRun(_currentSeasonShowing);
     SWOS_RetirementLiveAI(_currentSeasonShowing);
+    MenuDialog_SeasonStage("PROCESSING AI TRANSFERS");
     ClassicCareer_RunTransfers();
 
     if (_isNationalSelector && outgoingNation == _selTeamNumber) {
@@ -3415,6 +3228,7 @@ void ClassicCareer_AdvancePlayers(void)
     outgoingNation = UINT16_MAX;
     /* Season setup can load national teams before the club rosters roll over. */
     extern void ClassicNational_Reset(void);
+    MenuDialog_SeasonStage("UPDATING NATIONAL TEAMS");
     ClassicNational_Reset();
     extern void SWOS_NationalReconcileAfterSeason(void);
     SWOS_NationalReconcileAfterSeason();

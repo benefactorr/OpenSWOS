@@ -19,6 +19,7 @@
 #include "comp_identity.h"
 #include "menu_system.h"
 #include "game_types.h"
+#include "file_io.h"
 #include "save_format_json.h"
 #include "swos_io.h"
 #include <stdarg.h>
@@ -448,7 +449,7 @@ static void start(void)
             exit(0);
         }
     }
-    if (SaveJson_LoadCareer((uint8_t *)s_save, NULL, 0) != 0) {
+    if (LoadCareerFile((uint8_t *)s_save) != 0) {
         say("[golden] cannot load %s/%s\n", s_outDir, s_save);
         exit(2);
     }
@@ -468,10 +469,14 @@ static void at_hub(void)
         char name[32];
         s_hubSeason = (int32_t)_currentSeasonShowing;
         snprintf(name, sizeof name, "SEASON%02d.CAR", (int)s_hubs);
-        if (SaveJson_WriteCareer((uint8_t *)name) != 0) {
+        extern uint64_t Platform_NowMs(void);
+        uint64_t saveStarted = Platform_NowMs();
+        if (SaveCareerFile((uint8_t *)name) != 0) {
             say("[golden] cannot write %s/%s\n", s_outDir, name);
             exit(2);
         }
+        say("[golden] save time: %llu ms\n",
+            (unsigned long long)(Platform_NowMs() - saveStarted));
         say("[golden] %s: season %u (tick %u, seeds %02x%02x %02x%02x)\n", name,
             (unsigned)_currentSeasonShowing, (unsigned)_currentTick, _seed, _randXorIndex,
             _seed2, _randXorIndex2);

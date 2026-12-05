@@ -19,6 +19,7 @@ public class RestartActivity extends Activity {
             Process.killProcess(pid);
         Intent game = new Intent(this, OpenSWOSActivity.class);
         game.setData(getIntent().getData());
+        game.putExtra("args", getIntent().getStringExtra("args"));
         game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(game);
         finish();

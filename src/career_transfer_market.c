@@ -46,8 +46,8 @@
 extern uint8_t _foreignMarketPlayers[CAREER_MAX_FOREIGN_LISTING * CAREER_MARKET_ENTRY_SIZE];
 extern uint8_t _homeMarketPlayers[100];
 extern uint8_t _transferOfferTable[70];
-extern uint8_t _newJobOffers[CAREER_MAX_JOB_OFFERS * JOB_OFFER_BYTES];
-extern uint8_t _jobOffers[CAREER_MAX_JOB_OFFERS * JOB_OFFER_BYTES];
+extern uint8_t _newJobOffers[CAREER_JOB_OFFER_STORAGE * JOB_OFFER_BYTES];
+extern uint8_t _jobOffers[CAREER_JOB_OFFER_STORAGE * JOB_OFFER_BYTES];
 extern uint16_t _playersOnTransferMarket[CAREER_MAX_TRANSFER_LIST];
 _Static_assert(sizeof(_homeMarketPlayers)==100 && sizeof(_transferOfferTable)==70,
                "transfer-market array sizes must match the overlay reservation");
@@ -68,9 +68,9 @@ uint8_t  _foreignMarketPlayers[CAREER_MAX_FOREIGN_LISTING * CAREER_MARKET_ENTRY_
 uint8_t  _homeMarketPlayers[100]      __attribute__((aligned(4)));
 uint8_t  _transferOfferTable[70]      __attribute__((aligned(4)));
 uint16_t _numNewJobOffers;
-uint8_t  _newJobOffers[CAREER_MAX_JOB_OFFERS * JOB_OFFER_BYTES] __attribute__((aligned(4)));   /* JobOffer[] */
+uint8_t  _newJobOffers[CAREER_JOB_OFFER_STORAGE * JOB_OFFER_BYTES] __attribute__((aligned(4)));   /* JobOffer[] */
 uint16_t _numJobOffers;
-uint8_t  _jobOffers[CAREER_MAX_JOB_OFFERS * JOB_OFFER_BYTES]    __attribute__((aligned(4)));   /* JobOffer[] */
+uint8_t  _jobOffers[CAREER_JOB_OFFER_STORAGE * JOB_OFFER_BYTES]    __attribute__((aligned(4)));   /* JobOffer[] */
 /* Legacy save field retained for career save compatibility. */
 uint16_t _timeToNegotiate;
 uint16_t _numPlayersOnTransferMarket;

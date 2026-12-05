@@ -57,8 +57,12 @@ int16_t PickRandomEligibleSwapPlayerOrdinalFromTeam(TeamFileEx *teamBlock, int16
 
 /* ---- Transfer market list (Chunk 75) ---- */
 int16_t FindPlayerOnTransferMarket(uint16_t playerId);
-void AddPlayerToTransferMarket(uint16_t playerId);
+int AddPlayerToTransferMarket(uint16_t playerId);
+void Career_ClearTransferList(void);
+void Career_RefreshTransferList(void);
+void Career_ImportTransferListSlots(void);
 void RemovePlayerFromTransferMarket(uint16_t playerId);
+int Career_ToggleTransferListing(uint16_t slot);
 int16_t CheckForTransferOffers(void);
 
 /* ---- Career finance (Chunk 75) ---- */
@@ -172,6 +176,8 @@ void Career_AcceptOffer_BuyPlayer(void);
 void Career_RemovePlayerAndAddAsTrialist(uint16_t sourceTeam, uint16_t playerOrd);
 void Career_GenerateTrialistForTeamPlayer(uint16_t playerIndex);
 void Career_ConvertPlayerToTrialistFromName(uint16_t sourceTeam, uint16_t playerOrd);
+void Career_GenerateTrialistRecord(uint16_t team, uint16_t slot, PlayerFile *player,
+                                   const PlayerFile *clubPlayers);
 void TrainingMatch_AddTrialPlayerToSelectedTeam(uint16_t role);
 void TrainingMatch_AdjustSelectedTeamRosterForTrialists(uint16_t excludeFlags, uint16_t baseCount, TeamFileEx *teamPtr);
 

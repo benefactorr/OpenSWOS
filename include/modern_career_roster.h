@@ -13,10 +13,14 @@ typedef struct ModernMatchSelection {
  * Does not change any team, player or source record. */
 /* Automatic 4-4-2 selection, independent of a previous manager's saved XI. */
 int ModernCareer_SelectAI16(const ModernRoster *roster, size_t slots[MODERN_MATCH_PLAYERS]);
+int ModernCareer_SelectAI16ForTactics(const ModernRoster *roster, uint8_t tactics, uint16_t team,
+                                     size_t slots[MODERN_MATCH_PLAYERS]);
+void ClassicCareer_SelectAI(TeamFileEx *team);
 int ModernCareer_Select16(const ModernRoster *roster, size_t slots[MODERN_MATCH_PLAYERS]);
 /* Validate/set a custom match selection, preserving all club players. */
 int ModernCareer_SetPreferred16(ModernRoster *roster, const size_t slots[MODERN_MATCH_PLAYERS]);
 int ModernCareer_Preferred16(const ModernRoster *roster, size_t slots[MODERN_MATCH_PLAYERS]);
+void ModernCareer_NormalizeDepartingSquad(ModernRoster *roster);
 void ModernCareer_ClearPreferred16(ModernRoster *roster);
 /* Project and remember 16 stable identities for committing edited match state. */
 int ModernCareer_BeginMatch(const ModernRoster *roster,

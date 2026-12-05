@@ -1,6 +1,6 @@
 build/windows/x86_64/career_status.o: src/career_status.c \
  include/swos_platform.h include/career_status.h include/game_types.h \
- include/swos_types.h include/endian_helpers.h \
+ include/swos_types.h include/endian_helpers.h include/career_cards.h \
  include/modern_career_runtime.h include/modern_career_roster.h \
  include/modern_world.h include/modern_roster.h include/transfer_market.h \
  include/menu_system.h include/teams.h include/league_phase.h \
@@ -15,6 +15,7 @@ include/career_status.h:
 include/game_types.h:
 include/swos_types.h:
 include/endian_helpers.h:
+include/career_cards.h:
 include/modern_career_runtime.h:
 include/modern_career_roster.h:
 include/modern_world.h:

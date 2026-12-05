@@ -10,6 +10,10 @@ void ModernNational_Refresh(const ModernWorld *world);
 unsigned ModernNational_SeedingStrength(const NationalTeamRecord *record);
 int ModernNational_CanManage(uint16_t team);
 int ModernNational_ProjectTeam(TeamFileEx *team);
+unsigned ModernNational_PlayerSource(ModernWorld *world, const TeamFileEx *team, unsigned slot,
+                                     char id[MODERN_ID_LEN], const ModernRoster **source);
+unsigned ModernNational_PlayerIdentity(ModernWorld *world, const TeamFileEx *team, unsigned slot,
+                                       char id[MODERN_ID_LEN]);
 unsigned ModernNational_PlayerAge(ModernWorld *world, const TeamFileEx *team, unsigned slot);
 enum { MODERN_NATIONAL_SQUAD_SIZE = 20 };
 /* Resolve current call-ups to their club player UUIDs before season rollover. */

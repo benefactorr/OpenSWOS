@@ -468,6 +468,16 @@ int32_t Conti_RoundStringIndex(uint8_t compId)
 /* The tie in slot 3 was its cup's final (the season's trophies, career_status.c). */
 int32_t Conti_TieIsFinal(void) { return s_final; }
 
+int32_t Conti_QualificationTier(void)
+{
+    int32_t count;
+    const WorldContiCup *cups = World_ContiCups(&count);
+    if (!ours() || CT_SEG.kind == 0xFF || !cups || CT_SEG.cup >= count ||
+        !cups[CT_SEG.cup].contest || cups[CT_SEG.cup].rank > 2)
+        return -1;
+    return cups[CT_SEG.cup].rank;
+}
+
 /* The trophy of the contest in slot 3 (_euroCupSlotIndex 7 / 8): -1 none (a tie before a final),
  * else its cup's rank in its confederation -- 0 as a Champions Cup, 1 as a Cup Winners' Cup, 2. */
 int32_t Conti_TrophyTier(void)
@@ -495,5 +505,6 @@ int32_t Conti_RoundStringIndex(uint8_t compId) { (void)compId; return -1; }
 int32_t Conti_ReplacesCopa(void) { return 0; }
 int32_t Conti_TieIsFinal(void) { return 0; }
 int32_t Conti_TrophyTier(void) { return -1; }
+int32_t Conti_QualificationTier(void) { return -1; }
 
 #endif /* SWOS_WORLDS */

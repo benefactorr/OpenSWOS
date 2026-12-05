@@ -1,6 +1,6 @@
 build/windows/x86_64/menu_extras.o: src/menu_extras.c \
- include/swos_platform.h include/display.h include/menu_system.h \
- include/swos_types.h include/platform_sdl.h \
+ include/swos_platform.h include/display.h include/portrait_menu.h \
+ include/menu_system.h include/swos_types.h include/platform_sdl.h \
  C:/msys64/mingw32/include/SDL2/SDL.h \
  C:/msys64/mingw32/include/SDL2/SDL_main.h \
  C:/msys64/mingw32/include/SDL2/SDL_stdinc.h \
@@ -53,6 +53,7 @@ build/windows/x86_64/menu_extras.o: src/menu_extras.c \
  C:/msys64/mingw32/include/SDL2/SDL_misc.h include/swos_io.h
 include/swos_platform.h:
 include/display.h:
+include/portrait_menu.h:
 include/menu_system.h:
 include/swos_types.h:
 include/platform_sdl.h:

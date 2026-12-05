@@ -16,6 +16,12 @@
 #ifdef SWOS_SDL_BUILD
 #include "modern_career_runtime.h"
 #include "national_teams.h"
+#include "modern_national.h"
+#include "manager_career.h"
+#include "career_season.h"
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 #endif
 #include "translations.h"  /* tr_fmt — localize the offer-letter text */
 #include "endian_helpers.h"
@@ -191,6 +197,33 @@ JobOffer *GetJobOfferPtr(uint16_t index)
     return &_jobOffers[index];
 }
 
+#ifdef SWOS_SDL_BUILD
+static int national_offer_cooling_down(unsigned season, unsigned last);
+
+static int is_national_offer(uint16_t team)
+{
+    return team >= 0x5000 && team < 0x5600;
+}
+
+unsigned Career_ClubOfferCount(void)
+{
+    const unsigned total = _numNewJobOffers + _numJobOffers;
+    if (_careerParams.job_offer_waves != 1)
+        return total;
+    unsigned national = 0;
+    for (unsigned i = 0; i < _numNewJobOffers; ++i)
+        national += is_national_offer(_newJobOffers[i].teamNo);
+    for (unsigned i = 0; i < _numJobOffers; ++i)
+        national += is_national_offer(_jobOffers[i].teamNo);
+    return total - national;
+}
+
+static int national_inbox_has_space(void)
+{
+    return _numNewJobOffers + _numJobOffers - Career_ClubOfferCount() < CAREER_NATIONAL_JOB_OFFERS;
+}
+#endif
+
 /* ================================================================
  * AddJobOffer  (SWOS2.s line 84244)
  *
@@ -203,7 +236,20 @@ void AddJobOffer(uint16_t teamNumber, uint32_t initialFunds)
 {
     if (!Career_ManagementTeamAllowed(teamNumber))
         return;
+#ifdef SWOS_SDL_BUILD
+    const int national = _careerParams.job_offer_waves == 1 && is_national_offer(teamNumber);
+    if (national) {
+        if (!national_inbox_has_space() || national_offer_cooling_down(_currentSeasonShowing + 1u,
+                _nationalOfferLastSeason[teamNumber - 0x5000u]))
+            return;
+    } else if (Career_ClubOfferCount() >= _careerParams.job_offers_capacity) {
+        return;
+    }
+#else
     if (_numNewJobOffers + _numJobOffers >= _careerParams.job_offers_capacity)
+        return;
+#endif
+    if (_numNewJobOffers >= CAREER_JOB_OFFER_STORAGE)
         return;
 
     uint16_t count = _numNewJobOffers;
@@ -222,6 +268,10 @@ void AddJobOffer(uint16_t teamNumber, uint32_t initialFunds)
     _newJobOffers[0].amountOffered = initialFunds;
     *(uint8_t *)_newJobOffers[0].teamName = 0xFF;
     _numNewJobOffers++;
+#ifdef SWOS_SDL_BUILD
+    if (national)
+        _nationalOfferLastSeason[teamNumber - 0x5000u] = _currentSeasonShowing + 1u;
+#endif
 }
 
 /* ================================================================
@@ -403,8 +453,13 @@ void JobOffers_ConvertNewOfferToOffer(uint16_t teamNumber, uint32_t initialFunds
     /* Remove from new offers */
     RemoveJobOffer(teamNumber);
 
-    /* Add to old offers (max job_offers_capacity: 5) */
-    if (_numJobOffers >= _careerParams.job_offers_capacity)
+    /* Career+ keeps both kinds of letter in the original paged inbox. */
+    const unsigned capacity = _careerParams.job_offers_capacity
+#ifdef SWOS_SDL_BUILD
+        + (_careerParams.job_offer_waves == 1 ? CAREER_NATIONAL_JOB_OFFERS : 0)
+#endif
+        ;
+    if (_numJobOffers >= capacity)
         return;
 
     JobOffer *dest = &_jobOffers[_numJobOffers];
@@ -667,6 +722,10 @@ void AcceptJobOffer(void) {
 __attribute__((used, externally_visible))
 void RejectJobOffer(void) {
     uint16_t teamNo = _teamNoOfferingJob;
+#ifdef SWOS_SDL_BUILD
+    if (_careerParams.job_offer_waves == 1 && is_national_offer(teamNo))
+        _nationalOfferLastSeason[teamNo - 0x5000u] = _currentSeasonShowing + 1u;
+#endif
     if (_jobOfferOrdinal < 0) {
         JobOffers_RemoveOffer(teamNo);
     } else {
@@ -1118,81 +1177,165 @@ static uint16_t clubManagerReputation(void)
 
 #ifdef SWOS_SDL_BUILD
 uint16_t _classicNationalHiringRoundSeason;
+uint16_t _nationalOfferRolls, _nationalOfferLastSeason[NATIONAL_OFFER_TEAMS];
+uint32_t _nationalOfferRandom;
 
-static void classicNationalHiringRound(void)
+void Career_ResetNationalOffers(void)
 {
-    uint16_t season = _currentSeasonShowing + 1;
-    if (_careerSeasonsCompleted < 2 || _classicNationalHiringRoundSeason == season ||
-        GetBoardConfidenceScore() < 0)
-        return;
+    _classicNationalHiringRoundSeason = _nationalOfferRolls = 0;
+    _nationalOfferRandom = 0;
+    memset(_nationalOfferLastSeason, 0, sizeof _nationalOfferLastSeason);
+}
 
-    _classicNationalHiringRoundSeason = season;
-    /* An older save may already contain national offers for this season. */
-    for (unsigned i = 0; i < _numNewJobOffers; ++i)
-        if (_newJobOffers[i].amountOffered == UINT32_MAX)
-            return;
-    for (unsigned i = 0; i < _numJobOffers; ++i)
-        if (_jobOffers[i].amountOffered == UINT32_MAX)
-            return;
+static uint32_t national_offer_random(uint32_t *state)
+{
+    uint32_t value = *state;
+    if (!value)
+        value = UINT32_C(0x2f6e2b1d);
+    value ^= value << 13;
+    value ^= value >> 17;
+    value ^= value << 5;
+    return *state = value;
+}
 
-    /* One draw per season. The lowest eight outcomes give a second offer. */
-    unsigned draw = Rand();
-    if (draw >= 72)
-        return;
-    unsigned offers = draw < 8 ? 2 : 1;
-    unsigned reputation = _isNationalSelector ? (uint16_t)_nationalSelectorReputationPoints :
-                                               clubManagerReputation();
-    unsigned low = reputation * _careerParams.job_offer_rep_low_pct / 100;
-    unsigned high = reputation * _careerParams.job_offer_rep_high_pct / 100;
+/* Chance per calendar roll, out of 10,000. Interpolate continuously. */
+unsigned Career_NationalOfferChance(unsigned reputation)
+{
+    static const unsigned points[] = {0, 100, 250, 450, 700, 1000};
+    static const unsigned chance[] = {625, 1050, 1600, 2200, 2900, 4000};
+    for (unsigned i = 1; i < sizeof points / sizeof points[0]; ++i)
+        if (reputation <= points[i])
+            return chance[i - 1] + (chance[i] - chance[i - 1]) *
+                (reputation - points[i - 1]) / (points[i] - points[i - 1]);
+    return chance[5];
+}
 
-    struct { uint16_t team; uint16_t weight; } candidates[NATIONAL_TEAMS_MAX];
-    unsigned count = 0, totalWeight = 0;
-    extern int ClassicNational_CanManage(uint16_t teamId);
-    const NationalTeamRecord *teams = (const NationalTeamRecord *)_nationalTeams;
-    unsigned limit = _numNationalTeams < NATIONAL_TEAMS_MAX ? _numNationalTeams : NATIONAL_TEAMS_MAX;
-    for (unsigned i = 0; i < limit; ++i) {
-        const NationalTeamRecord *record = &teams[i];
-        uint16_t team = PACK_BE_U16(record->countryNumber, record->teamOrdinal);
-        unsigned strength = BE_READ_U16(&record->skillOrPrice);
-        if (record->countryNumber < 80 || record->countryNumber > 85 ||
-            team == _selTeamNumber || strength > high || !ClassicNational_CanManage(team))
+static unsigned national_offer_weight(unsigned reputation, unsigned quality, int home)
+{
+    const unsigned score = reputation > 1000 ? 1000 : reputation;
+    const unsigned target = 165 + 800 * score / 1000;
+    const unsigned peak = 80 + 190 * score * score / 1000000;
+    const unsigned distance = quality > target ? quality - target : target - quality;
+    const unsigned fit = distance < 250 ? 250 - distance : 0;
+    const unsigned weight = 1 + (quality < target) + peak * fit * fit / 62500;
+    return home ? weight + (weight + 1) / 2 : weight;
+}
+
+static int national_offer_cooling_down(unsigned season, unsigned last)
+{
+    return last && season <= last + 1;
+}
+
+static unsigned hiring_reputation(void)
+{
+    const SeasonInformations *records = (const SeasonInformations *)_seasonInformationsArray;
+    unsigned bonus = 0;
+    for (unsigned age = 0; age < 5 && age <= _currentSeasonShowing; ++age) {
+        const unsigned season = _currentSeasonShowing - age;
+        if (season >= CAREER_WINNER_SEASONS)
             continue;
-        unsigned weight = strength >= low ? 3 : 1;
-        candidates[count].team = team;
-        candidates[count++].weight = weight;
-        totalWeight += weight;
+        const SeasonInformations *record = &records[season];
+        if (!record->clubName[0])
+            continue;
+        const unsigned flags = record->trophyFlags;
+        unsigned achievement = flags & 3 ? 65 : flags & 4 ? 50 : flags & 24 ? 35 : 0;
+        const char *cup = (const char *)record->strPtr3;
+        if (!achievement && record->comp4Result == -100 && cup &&
+            (strstr(cup, "CHAMPIONS LEAGUE") || strstr(cup, "EUROPEAN CUP") ||
+             strstr(cup, "EUROPA LEAGUE") || strstr(cup, "UEFA CUP") ||
+             strstr(cup, "CONFERENCE LEAGUE") || strstr(cup, "LIBERTADORES") ||
+             strstr(cup, "SUDAMERICANA") || strstr(cup, "CUP WINNERS")))
+            achievement = 25;
+        bonus += achievement * (5 - age) / 5;
     }
+    return ManagerReputation + (bonus > 100 ? 100 : bonus);
+}
 
-    while (offers && count && _numNewJobOffers + _numJobOffers < _careerParams.job_offers_capacity) {
-        unsigned chosen = count;
-        if (Rand() < 85) {
-            for (unsigned i = 0; i < count; ++i) {
-                if (candidates[i].team == _lastNationalityCall) {
-                    chosen = i;
-                    break;
-                }
-            }
+static void draw_national_offer(unsigned season, unsigned reputation)
+{
+    extern int ClassicNational_CanManage(uint16_t teamId);
+    const int modern = ModernRuntime_Enabled();
+    const NationalTeamRecord *classic = (const NationalTeamRecord *)_nationalTeams;
+    const unsigned count = modern ? NATIONAL_OFFER_TEAMS :
+        (_numNationalTeams < NATIONAL_TEAMS_MAX ? _numNationalTeams : NATIONAL_TEAMS_MAX);
+    struct Candidate { uint16_t team; uint8_t strength; } candidates[NATIONAL_OFFER_TEAMS];
+    unsigned strengthCounts[50] = {0};
+    unsigned size = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const NationalTeamRecord *record = modern ? ModernNational_Record(0x5000u + i) : &classic[i];
+        if (!record || record->countryNumber < 80 || record->countryNumber > 85)
+            continue;
+        const uint16_t team = PACK_BE_U16(record->countryNumber, record->teamOrdinal);
+        if (!(modern ? ModernNational_CanManage(team) : ClassicNational_CanManage(team)))
+            continue;
+        unsigned strength = modern ? ModernNational_SeedingStrength(record) : BE_READ_U16(&record->skillOrPrice);
+        if (strength > 49)
+            strength = 49;
+        candidates[size++] = (struct Candidate){team, strength};
+        ++strengthCounts[strength];
+    }
+    unsigned percentile[50];
+    unsigned below = 0;
+    for (unsigned i = 0; i < 50; ++i) {
+        percentile[i] = size ? (2 * below + strengthCounts[i]) * 500 / size : 0;
+        below += strengthCounts[i];
+    }
+    unsigned totalWeight = 0, quality = 0;
+    uint16_t selected = UINT16_MAX;
+    for (unsigned i = 0; i < size; ++i) {
+        const uint16_t team = candidates[i].team;
+        if (team == _selTeamNumber || !IsNewJobOffer(team) || !IsOldJobOffer(team) ||
+            national_offer_cooling_down(season, _nationalOfferLastSeason[team - 0x5000u]))
+            continue;
+        const unsigned rank = percentile[candidates[i].strength];
+        const unsigned weight = national_offer_weight(reputation, rank, team == _lastNationalityCall);
+        totalWeight += weight;
+        if (national_offer_random(&_nationalOfferRandom) % totalWeight < weight) {
+            selected = team;
+            quality = rank;
         }
-        if (chosen == count) {
-            unsigned ticket = GetRandomWord() * (uint32_t)totalWeight >> 16;
-            chosen = 0;
-            while (ticket >= candidates[chosen].weight)
-                ticket -= candidates[chosen++].weight;
-        }
-        uint16_t team = candidates[chosen].team;
-        AddJobOffer(team, UINT32_MAX);
-        --offers;
-        /* Remove every record for the selected side before the next draw. */
-        for (unsigned i = 0; i < count;) {
-            if (candidates[i].team == team) {
-                totalWeight -= candidates[i].weight;
-                candidates[i] = candidates[--count];
-            } else {
-                ++i;
-            }
-        }
+    }
+    if (selected != UINT16_MAX) {
+        AddJobOffer(selected, UINT32_MAX);
+        if (getenv("SWOS_NATIONAL_OFFERS_AUDIT"))
+            fprintf(stderr, "[national-hiring] season=%u roll=%u reputation=%u effective=%u "
+                    "team=%04x percentile=%u\n", season, _nationalOfferRolls, ManagerReputation,
+                    reputation, selected, quality);
     }
 }
+
+void Career_MaybeGenerateNationalOffer(void)
+{
+    extern uint16_t _gameType, _teamSelectionKeyCacheIndex, _teamSelectionKeyCacheCount;
+    const unsigned season = _currentSeasonShowing + 1u;
+    if (_gameType != 4 || _careerParams.job_offer_waves != 1 || _careerJobOfferMode ||
+        _teamNoOfferAccepted != UINT16_MAX || season >= _careerParams.num_seasons ||
+        !ManagerStartingAge || ManagerAge < ManagerStartingAge + NATIONAL_OFFER_MIN_SEASONS + !!ManagerSeasonDone)
+        return;
+    if (_classicNationalHiringRoundSeason != season) {
+        _classicNationalHiringRoundSeason = season;
+        _nationalOfferRolls = 0;
+    }
+    if (!_nationalOfferRandom) {
+        extern uint8_t _seed2, _randXorIndex2;
+        _nationalOfferRandom = UINT32_C(0x85ebca6b) ^ ((uint32_t)_seed2 << 24) ^
+            ((uint32_t)_randXorIndex2 << 16) ^ ((uint32_t)season << 8) ^ _selTeamNumber;
+    }
+    unsigned due = _seasonFinished ? NATIONAL_OFFER_ROLLS : _teamSelectionKeyCacheCount ?
+        NATIONAL_OFFER_ROLLS * (unsigned)_teamSelectionKeyCacheIndex / _teamSelectionKeyCacheCount : 0;
+    if (due > NATIONAL_OFFER_ROLLS)
+        due = NATIONAL_OFFER_ROLLS;
+    if (_nationalOfferRolls >= due)
+        return;
+    const unsigned reputation = hiring_reputation();
+    const unsigned chance = Career_NationalOfferChance(reputation);
+    while (_nationalOfferRolls < due) {
+        ++_nationalOfferRolls;
+        if (national_offer_random(&_nationalOfferRandom) % 10000 < chance && national_inbox_has_space())
+            draw_national_offer(season, reputation);
+    }
+}
+
 #endif
 
 /* ================================================================
@@ -1210,31 +1353,25 @@ __attribute__((used, externally_visible))
 void Career_MaybeGenerateJobOffer(void)
 {
     uint16_t foundTeamId = 0;
-    int classicAnnual = 0;
+    int separateNationalHiring = 0;
 #ifdef SWOS_SDL_BUILD
-    classicAnnual = World_Current() == WORLD_9697 && _careerJobOfferMode == 0;
+    separateNationalHiring = _careerParams.job_offer_waves == 1 && _careerJobOfferMode == 0;
 #endif
 
     if (_teamNoOfferAccepted != 0xFFFF)
         return;
     if (_careerSeasonsCompleted == 7 && _careerParams.job_offer_stop_season7)
         return;
+#ifdef SWOS_SDL_BUILD
+    if (Career_ClubOfferCount() >= _careerParams.job_offers_capacity)
+#else
     if (_numNewJobOffers + _numJobOffers >= _careerParams.job_offers_capacity)
+#endif
         return;
     if (_currentSeasonShowing == _careerParams.num_seasons - 1)
         return;
 
     int beforeOfferWeek = _seasonWeeksDeducted < _careerParams.job_offer_first_week;
-#ifdef SWOS_SDL_BUILD
-    /* Some calendars finish before the usual offer week. Give those careers
-     * their hiring round when they reach their final match. */
-    if (classicAnnual && !_youreSacked && (!beforeOfferWeek || _seasonFinished)) {
-        classicNationalHiringRound();
-        if (_numNewJobOffers + _numJobOffers >= _careerParams.job_offers_capacity)
-            return;
-    }
-#endif
-
     /* Routine club offers keep their existing start week. */
     if (beforeOfferWeek && !_careerJobOfferMode && !_youreSacked)
         return;
@@ -1280,7 +1417,7 @@ void Career_MaybeGenerateJobOffer(void)
 
 checkNational:
     /* Try national team offer (career_params: your own nation first, or only when searching) */
-    if (!classicAnnual && _sameNationalCallFlag == 0 &&
+    if (!separateNationalHiring && _sameNationalCallFlag == 0 &&
         (_careerParams.job_offer_own_national || _careerJobOfferMode == 2)) {
         uint16_t natCall = _lastNationalityCall;
         if (natCall != 0xFFFF) {
@@ -1356,11 +1493,11 @@ searchDomestic:
     /* career_params (benefactorr's Career+; each 0, the original's, takes no Rand()): a national
      * selector's club offers, a club manager looked at for national jobs, club offers abroad. */
     if (_careerParams.job_offer_selector_clubs && _isNationalSelector != 0 && _careerJobOfferMode == 0) {
-        if (!classicAnnual && (Rand() & 0xFFu) < _careerParams.job_offer_selector_clubs)
+        if (!separateNationalHiring && (Rand() & 0xFFu) < _careerParams.job_offer_selector_clubs)
             goto searchNational;
         goto searchForeign;
     }
-    if (!classicAnnual && _careerParams.job_offer_national_chance &&
+    if (!separateNationalHiring && _careerParams.job_offer_national_chance &&
         _careerJobOfferMode == 0 && _isNationalSelector == 0 &&
         _youreSacked == 0 &&
 #ifdef SWOS_SDL_BUILD
@@ -1379,7 +1516,7 @@ searchDomestic:
     {
         uint16_t rnd = Rand();
         if (rnd < 0x15) {
-            if (classicAnnual)
+            if (separateNationalHiring)
                 goto searchForeign;
             /* Try national team selector offer */
             if (_isNationalSelector != 0)

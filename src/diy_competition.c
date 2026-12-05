@@ -1,3 +1,8 @@
+#ifdef SWOS_SDL_BUILD
+#include "player_profile.h"
+#include "menu_dialog.h"
+#endif
+#include "career_params.h"
 /*
  * Amiga SWOS RE Project
  * SWOS Amiga C/68000 Reversed by Ben Baker (https://github.com/benbaker76)
@@ -10,6 +15,7 @@
 
 #include "world.h"
 #include "modern_career_runtime.h"
+#include "career_teams.h"
 #include "play_match_menu.h"
 #include "career_season.h"
 #include "diy_competition.h"
@@ -27,6 +33,7 @@
 #include "deterministic.h"
 #include "panic.h"
 #include "menu_system.h"
+#include "portrait_menu.h"
 #include "text_render.h"
 #include "input_text.h"
 #include "match_sim.h"
@@ -153,7 +160,7 @@ extern void Career_StoreCompetitionSlotStateToBuffer(uint8_t *buf);
 extern void AppendTeamsToSelectionFromTmdOrTeamFile(uint16_t *out, uint16_t *teamIds, uint16_t count);
 
 /* ---- ASM globals for new functions ---- */
-extern uint16_t _gameType;
+extern uint16_t _gameType, _trainingGame;
 extern uint16_t _currentSeasonShowing;
 extern uint8_t _currentMenu[];
 extern uint16_t _careerLoadedFlag;
@@ -8487,25 +8494,69 @@ void DIYLeagueTournamentOnRestore(void)
     DIYLeagueTournament_EnsureCurrentFixtureVisible();
 }
 
+static void draw_standings_cells(unsigned first, unsigned count, int portrait,
+                                 int nativeX, int nativeWidth, const int table[4])
+{
+    MenuEntry *entries = &_menuEntries[first];
+    if (!portrait || nativeWidth <= 0) {
+        DrawMultipleItems(count, entries);
+        return;
+    }
+    MenuEntry cells[9];
+    for (unsigned i = 0; i < count; i++) {
+        cells[i] = entries[i];
+        const int left = entries[i].x - nativeX;
+        const int right = left + entries[i].dwWidth;
+        const int scaledLeft = left * table[2] / nativeWidth;
+        cells[i].x = table[0] + scaledLeft;
+        cells[i].dwWidth = right * table[2] / nativeWidth - scaledLeft;
+    }
+    DrawMultipleItems(count, cells);
+}
+
 /* DIYLeagueTournament16BeforeDraw — beforeDraw callback for fixture display entries 16-23 */
 /* Draws league table rows and fixture rows for the current group */
 __attribute__((used, externally_visible))
 void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
 {
     DIYCompetition *compS = &_diyCompetitionStart.base;
-    uint8_t *comp = (uint8_t *)&_diyCompetitionStart;  /* raw pointer for extended buffer access */
-    int16_t d7 = entry->ordinal - 16 + _currentDiyLine;
-    uint16_t numTeamsPerGroup = table_per_group();
+    int preview = 0, portrait = 0;
+#ifdef SWOS_NATIVE_PORTRAIT
+    portrait = g_portraitMenuTarget != NULL;
+    preview = portrait && PortraitPreview_IsFixture();
+#endif
+    static const char *const fixtureTeams[] = {
+        "NORTHBRIDGE", "EAST CITY", "UNITED", "ATHLETIC",
+        "RANGERS", "SOUTH TOWN", "COUNTY", "WANDERERS"
+    };
+    int16_t d7 = preview ? 0 : entry->ordinal - 16 + _currentDiyLine;
+    uint16_t groups = preview ? 1 : table_groups();
+    uint16_t numTeamsPerGroup = preview ? sizeof fixtureTeams / sizeof fixtureTeams[0] : table_per_group();
 
     /* Set group string if halfTeams != 1 */
-    if (table_groups() != 1) {
+    if (groups != 1) {
         entry->fg = (uintptr_t)_groupStringTable[d7];
     }
-    const int32_t lpTable = LeaguePhase_Showing();     /* (a world's league phase: one table of 36) */
+    const int32_t lpTable = !preview && LeaguePhase_Showing();
     if (lpTable)
         entry->fg = (uintptr_t)LeaguePhase_PageHeader(d7);
 
     int16_t d2 = entry->y;
+    int rowHeight = preview ? 18 : _diyLeagueTournament_fixtureRowHeight;
+    int gap = preview ? 2 : (int)_diyLeagueTournament_fixtureRowYStep - rowHeight;
+    int table[4] = {_menuEntries[31].x, d2,
+                    _menuEntries[39].x + _menuEntries[39].dwWidth - _menuEntries[31].x,
+                    0};
+    const int tableX = table[0], tableWidth = table[2];
+    table[3] = _menuEntries[24].dwHeight + 1 + numTeamsPerGroup * (rowHeight + gap) - gap;
+#ifdef SWOS_NATIVE_PORTRAIT
+    if (portrait && groups == 1) {
+        PortraitOverrides_PlayerList(table, &rowHeight, &gap);
+        d2 = table[1];
+        if (table[2] <= 0 || table[3] <= 0)
+            return;
+    }
+#endif
 
     /* Setup entries 24-30: set isInvisible and y */
     {
@@ -8513,7 +8564,7 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
         int16_t d0;
         for (d0 = 6; d0 >= 0; d0--) {
             a0->isInvisible = 0;
-            if (_diyCompetitionStart.matchData.league.hasGroupsDiy)
+            if (!preview && _diyCompetitionStart.matchData.league.hasGroupsDiy)
                 a0->isInvisible = 1;
             a0->y = d2;
             a0++;
@@ -8521,12 +8572,12 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
     }
 
     /* Draw entries 24-30 (7 items) */
-    DrawMultipleItems(7, &_menuEntries[24]);
+    draw_standings_cells(24, 7, portrait, tableX, tableWidth, table);
 
     /* Advance d2 past the header row */
     d2 += _menuEntries[24].dwHeight + 1;
 
-    uint16_t d4 = _diyLeagueTournament_fixtureRowHeight;
+    uint16_t d4 = rowHeight;
     int16_t rowIdx = d7;
     uint16_t teamIdx = (uint16_t)rowIdx * numTeamsPerGroup;
     teamIdx <<= 1; /* byte offset into fixture table */
@@ -8534,17 +8585,38 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
     MenuEntry *a5 = &_menuEntries[31];
     uint16_t d5 = 1; /* team number, 1-based */
 
-    do {
+    for (; d5 <= numTeamsPerGroup; d5++, teamIdx += 2, d2 += rowHeight + gap) {
+        if (portrait && groups == 1 && d2 + rowHeight > table[1] + table[3])
+            break;
         /* Standings row for the team at rank (teamIdx>>1). teamEntryOffsets
          * holds 18 * team_index per the sorted-by-standings layout, so
          * the row index is fixtureOff / 18. Use diy_standings_row() so
          * the standings base (DIY_STANDINGS_OFFSET) is derived from the struct
          * layout (handles the relocated leagueStandings + 64-bit width growth). */
-        uint16_t fixtureOff = _diyCompetitionStart.matchData.league.teamEntryOffsets[teamIdx >> 1];
-        DIYTeamStats *a4row = diy_standings_row(&_diyCompetitionStart, fixtureOff / 18);
+        DIYTeamStats sample = {
+            .gamesPlayed = 8, .wins = 8 - d5, .draws = 1, .losses = d5 - 1,
+            .goalsFor = 20 - d5, .goalsAgainst = 4 + d5, .points = 3 * (8 - d5) + 1
+        };
+        const DIYTeamStats *a4row = &sample;
+        const char *teamName;
+        uint8_t teamControls;
+        uint16_t teamId = 0;
+        if (preview) {
+            teamName = fixtureTeams[d5 - 1];
+            teamControls = d5 == 1;
+        } else {
+            uint16_t fixtureOff = _diyCompetitionStart.matchData.league.teamEntryOffsets[teamIdx >> 1];
+            a4row = diy_standings_row(&_diyCompetitionStart, fixtureOff / 18);
+            const TeamFileEx *team = (const TeamFileEx *)diy_resolve_team(a4row->teamSelOffset);
+            teamName = team->team.teamName;
+            teamControls = team->team.teamControls;
+            teamId = BE_READ_U16(team);
+        }
 
         /* Entry for team number */
         a5->y = d2;
+        if (portrait)
+            a5->dwHeight = d4;
         a5->fgWord = lpTable ? (uint16_t)(d5 + d7 * numTeamsPerGroup) : d5; /* ENTRYTYPE2UNION_NUMBER */
         a5++;
 
@@ -8557,15 +8629,13 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
          * the pointer on 64-bit; full-width pointer arithmetic via
          * `&selTeamsPtr + offset` sign-extends the offset and reaches the
          * right team record whether it lives above or below selTeamsPtr. */
-        TeamFileEx *teamPtr = (TeamFileEx *)diy_resolve_team(a4row->teamSelOffset);
-
         /* DEBUG: validate team name bytes are printable ASCII. If
          * corruption detected, flash color and halt so the debugger
          * can inspect. */
         {
-            uint8_t *nameCheck = (uint8_t *)teamPtr->team.teamName;
+            const uint8_t *nameCheck = (const uint8_t *)teamName;
             uint16_t ci;
-            for (ci = 0; ci < sizeof teamPtr->team.teamName; ci++) {   /* (17: a 17-letter name has no NUL) */
+            for (ci = 0; ci < sizeof ((TeamFileEx *)0)->team.teamName; ci++) {
                 uint8_t b = nameCheck[ci];
                 if (b == 0) break;  /* null terminator is OK */
                 if (b < 0x20) {
@@ -8580,7 +8650,6 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
         }
 
         /* Set color based on team controls */
-        uint8_t teamControls = teamPtr->team.teamControls;
         if (teamControls == 1)
             a5->bgColor = 10; /* COLOR_RED */
         else if (teamControls == 2)
@@ -8591,12 +8660,12 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
             a5->bgColor = 14; /* COLOR_ORANGE */
 
         /* Set team name string */
-        a5->fg = (uintptr_t)teamPtr->team.teamName;
+        a5->fg = (uintptr_t)teamName;
 
         /* Determine row color (d3) based on view options and promotion/relegation zones */
         uint16_t d3;
         int16_t zoneHandled = 0;
-        if (_diyLeagueTournament_viewOptionsAvailable != 0) {
+        if (!preview && _diyLeagueTournament_viewOptionsAvailable != 0) {
             uint16_t totalZones = (uint16_t)compS->roundComplete + (uint16_t)compS->competitionFinished +
                                   (uint16_t)compS->currentRoundIndex + (uint16_t)compS->numRounds;
             if (totalZones != 0) {
@@ -8636,7 +8705,7 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
                 }
 
                 /* If team is player-controlled, apply zone color */
-                if (applyToPlayer && teamPtr->team.teamControls == 1)
+                if (applyToPlayer && teamControls == 1)
                     a5->bgColor = d3;
                 zoneHandled = 1;
             }
@@ -8651,11 +8720,11 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
         if (lpTable) {                  /* (its zones; a computer club's name in the zone's colour) */
             const uint16_t zone = LeaguePhase_RowColour(d5 + d7 * numTeamsPerGroup);
             d3 = zone ? zone : 7;
-            if (teamPtr->team.teamControls == 1)
+            if (teamControls == 1)
                 a5->bgColor = zone ? zone : 10;
         }
         /* Highlight player's team */
-        if (_highlightedLeagueTeamId == BE_READ_U16(teamPtr))
+        if (!preview && _highlightedLeagueTeamId == teamId)
             a5->bgColor = 12; /* ORANGE_TO_BROWN_12 */
 
         a5++;
@@ -8706,12 +8775,8 @@ void DIYLeagueTournament16BeforeDraw(MenuEntry *entry)
         a5 = &_menuEntries[31];
 
         /* Draw fixture rows (9 items starting at entry 31) */
-        DrawMultipleItems(9, &_menuEntries[31]);
-
-        d2 += _diyLeagueTournament_fixtureRowYStep;
-        teamIdx += 2;
-        d5++;
-    } while (d5 <= numTeamsPerGroup);
+        draw_standings_cells(31, 9, portrait, tableX, tableWidth, table);
+    }
 }
 
 /* DIYSetMonthsOrPitchTypeEntries — toggle pitch type / month entry visibility (SWOS2.s line 41515) */
@@ -11365,7 +11430,11 @@ static void getCachedOrCalcViewResult(TeamFileEx *team1, TeamFileEx *team2,
         _cachedViewResultTeam1Goals = -1;
         return;
     }
-    CalculateViewResult((DIYCompetition *)comp, modeFlag, goalsIn1, goalsIn2, statCol,
+    int16_t substitutions = (int16_t)goalsIn1;
+    int16_t benchSize = (int16_t)goalsIn2;
+    CareerParams_MatchSubstitutions(_gameType, _trainingGame, &substitutions, &benchSize);
+    CalculateViewResult((DIYCompetition *)comp, modeFlag, (uint16_t)substitutions,
+                        (uint16_t)benchSize, statCol,
                          team1, team2, outGoals1, outGoals2);
 }
 
@@ -12201,11 +12270,14 @@ uint16_t DIY_PlayCupMatchAndAdvance(int16_t allowSquadChanges, int16_t mode) {
     TeamFileEx *team1 = (TeamFileEx *)diy_resolve_team(baseExForSlot->bracketScratch.teamOffsetTable[slot1Idx]);
     TeamFileEx *team2 = (TeamFileEx *)diy_resolve_team(baseExForSlot->bracketScratch.teamOffsetTable[slot2Idx]);
 
+    CareerCards_Begin((uint8_t)_diyCompetitionStart.base.field_2E, team1, team2);
 #ifdef SWOS_SDL_BUILD
-    if (_gameType == GAME_TYPE_CAREER && ModernRuntime_Enabled()) {
-        ModernWorld *world = ModernWorld_Active();
-        ModernRuntime_RefreshOpponent(world, team1, _selTeamNumber);
-        ModernRuntime_RefreshOpponent(world, team2, _selTeamNumber);
+    PlayerHistory_FixtureBegin(team1, team2);
+#endif
+#ifdef SWOS_SDL_BUILD
+    if (_gameType == GAME_TYPE_CAREER) {
+        Career_SelectOpponent(team1);
+        Career_SelectOpponent(team2);
     }
 #endif
 
@@ -12238,17 +12310,32 @@ uint16_t DIY_PlayCupMatchAndAdvance(int16_t allowSquadChanges, int16_t mode) {
              * the user isn't even participating in. */
             SetupPlayers(team1, team2, (int16_t)_diyCompetitionStart.pointsForAWin,
                           baseS->substitutesCount, 0, 0);  /* 0x3C */
-            if (_exitGameFlag != 0)
+            if (_exitGameFlag != 0) {
+#ifdef SWOS_SDL_BUILD
+                PlayerHistory_FixtureEnd(0);
+#endif
+                CareerCards_End(0);
                 return 1;
+            }
         }
         /* Play sim match */
         InitInGameTeams_WithMatchParam(team1, team2);
     } else if (mode == 1) {
-        if (PlayDIYCupFixtureAndCacheResult(team1, team2, allowSquadChanges, 0) != 0)
+        if (PlayDIYCupFixtureAndCacheResult(team1, team2, allowSquadChanges, 0) != 0) {
+#ifdef SWOS_SDL_BUILD
+            PlayerHistory_FixtureEnd(0);
+#endif
+            CareerCards_End(0);
             return 1;
+        }
     } else if (mode == 3) {
-        if (PlayDIYCupFixtureAndCacheResult(team1, team2, allowSquadChanges, 1) != 0)
+        if (PlayDIYCupFixtureAndCacheResult(team1, team2, allowSquadChanges, 1) != 0) {
+#ifdef SWOS_SDL_BUILD
+            PlayerHistory_FixtureEnd(0);
+#endif
+            CareerCards_End(0);
             return 1;
+        }
     } else {
         /* mode==2: the interactive "MATCH" button (DIYCupOnSelect3). Force
          * allowSquadChanges=1, exactly mirroring the league sibling
@@ -12267,8 +12354,13 @@ uint16_t DIY_PlayCupMatchAndAdvance(int16_t allowSquadChanges, int16_t mode) {
          *
          * mode 0/1/3 (RESULT / VIEW MATCH / VIEW HIGHLIGHTS) keep the passed
          * value, matching their league siblings which also inherit d6. */
-        if (PlayDIYCupFixtureAndCacheResult(team1, team2, 1, 0) != 0)
+        if (PlayDIYCupFixtureAndCacheResult(team1, team2, 1, 0) != 0) {
+#ifdef SWOS_SDL_BUILD
+            PlayerHistory_FixtureEnd(0);
+#endif
+            CareerCards_End(0);
             return 1;
+        }
     }
 
     /* === Post-match processing === */
@@ -12295,6 +12387,12 @@ uint16_t DIY_PlayCupMatchAndAdvance(int16_t allowSquadChanges, int16_t mode) {
     uint16_t packedGoals, packedAggregate, packedPenalty, resultFlags;
     ProcessDIYKnockoutMatchResultAndCareerUpdates(team1, team2, firstLeg1, firstLeg2,
         &packedGoals, &packedAggregate, &packedPenalty, &resultFlags);
+
+#ifdef SWOS_SDL_BUILD
+    PlayerHistory_FixtureEnd(1);
+    MenuDialog_SeasonPulse();
+#endif
+    CareerCards_End(1);
 
     /* Asm returns team ptrs in a1/a2 and scores in d1/d2 for caller
      * (DIYCupOnSelectCommon stores them into diyCupLastMatch* globals).
@@ -12628,11 +12726,14 @@ uint16_t DIY_PlayOrSimulateLeagueFixture(int16_t allowSquadChanges, int16_t sele
         }
     }
 
+    CareerCards_Begin((uint8_t)_diyCompetitionStart.base.field_2E, team1, team2);
 #ifdef SWOS_SDL_BUILD
-    if (_gameType == GAME_TYPE_CAREER && ModernRuntime_Enabled()) {
-        ModernWorld *world = ModernWorld_Active();
-        ModernRuntime_RefreshOpponent(world, team1, _selTeamNumber);
-        ModernRuntime_RefreshOpponent(world, team2, _selTeamNumber);
+    PlayerHistory_FixtureBegin(team1, team2);
+#endif
+#ifdef SWOS_SDL_BUILD
+    if (_gameType == GAME_TYPE_CAREER) {
+        Career_SelectOpponent(team1);
+        Career_SelectOpponent(team2);
     }
 #endif
 
@@ -12663,21 +12764,41 @@ uint16_t DIY_PlayOrSimulateLeagueFixture(int16_t allowSquadChanges, int16_t sele
             /* At least one human/coach team — show SetupPlayers */
             SetupPlayers(team1, team2, (int16_t)_diyCompetitionStart.matchData.league.leagueMaxSubstitutes,
                           baseS->substitutesCount, 0, 0);  /* 0x3C */
-            if (_exitGameFlag != 0)
+            if (_exitGameFlag != 0) {
+#ifdef SWOS_SDL_BUILD
+                PlayerHistory_FixtureEnd(0);
+#endif
+                CareerCards_End(0);
                 return 1;
+            }
         }
         /* Sim match */
         InitInGameTeams_WithMatchParam(team1, team2);
     } else if (selector == 1) {
-        if (PlayDIYLeagueMatchAndCacheResult(team1, team2, allowSquadChanges, 0) != 0)
+        if (PlayDIYLeagueMatchAndCacheResult(team1, team2, allowSquadChanges, 0) != 0) {
+#ifdef SWOS_SDL_BUILD
+            PlayerHistory_FixtureEnd(0);
+#endif
+            CareerCards_End(0);
             return 1;
+        }
     } else if (selector == 3) {
-        if (PlayDIYLeagueMatchAndCacheResult(team1, team2, allowSquadChanges, 1) != 0)
+        if (PlayDIYLeagueMatchAndCacheResult(team1, team2, allowSquadChanges, 1) != 0) {
+#ifdef SWOS_SDL_BUILD
+            PlayerHistory_FixtureEnd(0);
+#endif
+            CareerCards_End(0);
             return 1;
+        }
     } else {
         /* selector==2: explicitly set allowSquadChanges=1, mode=0 */
-        if (PlayDIYLeagueMatchAndCacheResult(team1, team2, 1, 0) != 0)
+        if (PlayDIYLeagueMatchAndCacheResult(team1, team2, 1, 0) != 0) {
+#ifdef SWOS_SDL_BUILD
+            PlayerHistory_FixtureEnd(0);
+#endif
+            CareerCards_End(0);
             return 1;
+        }
     }
 
     /* === Post-match processing === */
@@ -12685,6 +12806,12 @@ uint16_t DIY_PlayOrSimulateLeagueFixture(int16_t allowSquadChanges, int16_t sele
     /* Get match results */
     uint16_t goals1, goals2, flags;
     ProcessDIYLeagueMatchResultAndCareerUpdates(team1, team2, &goals1, &goals2, &flags);
+
+#ifdef SWOS_SDL_BUILD
+    PlayerHistory_FixtureEnd(1);
+    MenuDialog_SeasonPulse();
+#endif
+    CareerCards_End(1);
 
     /* Advance league progress using comp pointers */
     DIY_AdvanceLeagueProgressAfterMatch(compPtr1, compPtr2);

@@ -283,7 +283,11 @@ MainKeysCheck(uint16_t key)
         return;
 
     /* If paused, only 'P' can unpause */
-    if (_paused != 0)
+    if (_paused != 0
+#ifdef SWOS_ANDROID_BUILD
+        && key != 0x1B
+#endif
+    )
         goto key_p_toggle_pause;
 
     /* If stats overlay is showing, only 'S' can close it */
@@ -418,6 +422,9 @@ MainKeysCheck(uint16_t key)
         }
 #endif
 
+#ifdef SWOS_ANDROID_BUILD
+        _paused = 0;
+#endif
         _playGame = 0;
         _overlayActiveFlag = 0;
         _writeOnly01 = 1;
@@ -938,6 +945,10 @@ int32_t GameLoop_MatchRunning(void) { return s_gameLoopDepth > 0 && !s_matchOver
 void __attribute__((used, externally_visible))
 GameLoop(void)
 {
+#ifdef SWOS_ANDROID_BUILD
+    extern void Platform_SetMenuPresentation(uintptr_t menu, int supportsPortrait, int height);
+    Platform_SetMenuPresentation(0, 0, 0);
+#endif
     const int32_t wasOver = s_matchOver;
     s_matchOver = 0;
     s_gameLoopDepth++;
@@ -1096,6 +1107,10 @@ static int s_viewSavedW, s_viewSavedH;
 
 void MatchViewEnter(void)
 {
+#ifdef SWOS_ANDROID_BUILD
+    extern void Platform_SetMenuPresentation(uintptr_t menu, int supportsPortrait, int height);
+    Platform_SetMenuPresentation(0, 0, 0);
+#endif
     extern int _gDosView;
     if (!_gDosView) return;
     s_viewSavedW = _screen_width;      /* whatever the menus are using, including

@@ -172,6 +172,8 @@ extern void CallMenuFuncWithXY(void *funcPtr, uint16_t x, uint16_t y);
 void MenuProc(void);
 void ActivateMenu(uint8_t *packedMenu);
 void ShowMenu(uint8_t *packedMenu);
+void ShowMenuPreservingParent(uint8_t *packedMenu);
+int ShowMenuWhileWorking(uint8_t *packedMenu, void (*work)(void));
 void RestorePreviousMenu(MenuEntry *oldSelectedEntry, uint8_t *oldPackedMenu);
 void DrawMenu(void);
 void MenuCheckControls(void);

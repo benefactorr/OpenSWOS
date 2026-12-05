@@ -1,3 +1,4 @@
+#include "career_status.h"
 /*
  * save_format_json.c — JSON serializer/parser for SWOS save files.
  *
@@ -18,6 +19,8 @@
  */
 
 #include "save_format_json.h"
+#include "transfer_market.h"
+#include "modern_roster.h"
 #include "mjson.h"
 #include "game_types.h"
 #include "endian_helpers.h"
@@ -63,6 +66,7 @@ uint8_t SaveJson_GetLoadedPrimaryCountryCode(void)
 
 #include <string.h>
 #include <stdlib.h>  /* atoi; free (the mods' career sections) -- include/amiga_libc's on the Amiga */
+#include "manager_career.h"
 #include <stdio.h>   /* DataJson self-test; the team reader's notes -- include/amiga_libc's on the Amiga */
 #ifdef SWOS_SAVE_FORMAT_JSON_PROFILE
 /* clock() — only the PROFILE macros need this. The Amiga toolchain
@@ -1051,6 +1055,9 @@ extern uint8_t  _lastMatchSavedShirtNums[];
 extern uint8_t  _careerLastMatchIndexByCompetitionSlot[256];
 extern uint8_t  _teamBudgetRankTable[];
 extern uint16_t _playersOnTransferMarket[CAREER_MAX_TRANSFER_LIST];
+extern char _transferListedPlayerIds[CAREER_MAX_TRANSFER_LIST][MODERN_ID_LEN];
+static int s_importTransferListSlots;
+
 extern uint8_t  _foreignMarketPlayers[CAREER_MAX_FOREIGN_LISTING * CAREER_MARKET_ENTRY_SIZE];
 /* The two lists' save lengths are their storage, 2 B an entry for the transfer list. */
 _Static_assert(sizeof(_playersOnTransferMarket) == CAREER_MAX_TRANSFER_LIST * 2,
@@ -1306,10 +1313,21 @@ static const FieldDesc s_career_scalars[] = {
     FX("num_home_market_players",         _numHomeMarketPlayers,        FLD_U16),
     FX("num_offers",                      _numOffers,                   FLD_U16),
 #ifdef SWOS_SDL_BUILD
+    FA("competition_cards", _careerCompetitionCards, sizeof _careerCompetitionCards, FLD_BYTES),
     FX("classic_national_hiring_round_season", _classicNationalHiringRoundSeason, FLD_U16),
+    FX("national_offer_calendar_rolls",    _nationalOfferRolls,         FLD_U16),
+    FX("national_offer_random",            _nationalOfferRandom,        FLD_U32),
+    FA("national_offer_last_season",       _nationalOfferLastSeason, sizeof _nationalOfferLastSeason, FLD_U16_ARRAY),
     FX("modern_season_end_autosave", _modernSeasonEndAutosave, FLD_U16),
 #endif
     FX("career_seasons_completed",        _careerSeasonsCompleted,      FLD_U16),
+    FX("manager_starting_age",             ManagerStartingAge,          FLD_U16),
+    FX("manager_current_age",              ManagerAge,                  FLD_U32),
+    FX("manager_reputation_points",        ManagerReputation,           FLD_U16),
+    FX("manager_season_processed",         ManagerSeasonDone,           FLD_U16),
+    FX("manager_appointment_date",         ManagerAppointmentDate,     FLD_U16),
+    FX("manager_annual_points",            ManagerAnnualPoints,         FLD_U16),
+    FX("manager_annual_extras",            ManagerAnnualExtras,         FLD_U16),
     FX("num_foreign_market_players_2",    _numForeignMarketPlayers2,    FLD_U16),
     FX("pending_foreign_player_count",    _pendingForeignPlayerCount,   FLD_U16),
     FX("season_transfer_quota",           _seasonTransferQuota,         FLD_U16),
@@ -1445,6 +1463,8 @@ static const FieldDesc s_career_scalars[] = {
     FA("team_budget_rank_table",          _teamBudgetRankTable, 128,    FLD_BYTES),
     /* Typed words (Career+'s §3.1): it was FLD_BYTES of host-order words, not portable between
      * byte orders. A new key, so a save from before loads without its list (at most 5 marks). */
+    FA("transfer_list_player_identities", _transferListedPlayerIds,
+       sizeof _transferListedPlayerIds, FLD_BYTES),
     FA("players_on_transfer_market_ids",  _playersOnTransferMarket,
        CAREER_MAX_TRANSFER_LIST * 2,                                         FLD_U16_ARRAY),  /* (2 B an entry; 10 written: emitted_len) */
 
@@ -6862,6 +6882,7 @@ static void load_ctx_stage(const char *src, int src_size, const char *key,
 #include "swos_age_identity_log.h"
 #include "swos_ai_identity_journal.h"
 #include "swos_identity_runtime.h"
+#include "player_profile.h"
 extern void SWOS_AgesResetCareer(void);
 extern void SWOS_AgesBeginRestore(void);
 extern void SWOS_AgesEndRestore(void);
@@ -6892,6 +6913,11 @@ int16_t SaveJson_WriteCareer(uint8_t *filename)
 {
     CareerWinners_RecordFinishedNationalSlots();
 #ifdef SWOS_SDL_BUILD
+    if (!PlayerHistory_Healthy()) {
+        static uint8_t message[] = "CANNOT SAVE: PLAYER HISTORY ALLOCATION FAILED";
+        ShowErrorMenu(message);
+        return 1;
+    }
     if (World_Current() == WORLD_9697) {
         extern unsigned SWOS_CareerIntegrityCheck(const char *, unsigned);
         if (!SWOS_CareerIntegrityCheck("pre_save", _careerSeasonsCompleted)) {
@@ -6987,6 +7013,7 @@ int16_t SaveJson_WriteCareer(uint8_t *filename)
             memcpy(&snapNames[i], snap, sizeof snapNames[i]);
             memcpy(snap, snapNames[i] ? &one : &snapNames[i], sizeof snapNames[i]);
         }
+        Career_RefreshTransferList();
         emit_scalar_table(json_out_emit, &out, "career_scalars", s_career_scalars);
         for (int i = 0; i < 5; i++) {
             slots[i]->tourn.header.namePtr = names[i];
@@ -7541,8 +7568,8 @@ int16_t SaveJson_WriteCareer(uint8_t *filename)
         };
         for (int t = 0; t < 2; t++) {
             uint32_t jobLen = jobTabs[t].num > CAREER_ORIG_JOB_OFFERS ? jobTabs[t].num : CAREER_ORIG_JOB_OFFERS;
-            if (jobLen > CAREER_MAX_JOB_OFFERS)
-                jobLen = CAREER_MAX_JOB_OFFERS;
+            if (jobLen > CAREER_JOB_OFFER_STORAGE)
+                jobLen = CAREER_JOB_OFFER_STORAGE;
             mjson_printf(json_out_emit, &out, ",\n  %Q:[", jobTabs[t].key);
             for (uint32_t i = 0; i < jobLen; i++) {
                 if (i > 0) json_out_emit(",", 1, &out);
@@ -7601,6 +7628,7 @@ int16_t SaveJson_WriteCareer(uint8_t *filename)
 
     SAVE_LAP("mods");
 #ifdef SWOS_SDL_BUILD
+    PlayerHistory_Write(json_out_emit, &out);
     if (World_Current() == WORLD_9697) {
         /* Versioned AI transfer cooldown. A compact string stores two 32-bit
          * fingerprint halves and last-click number without JSON numeric precision
@@ -7943,15 +7971,23 @@ static void apply_semantic_load(const char *src, int src_size)
      * only what this save writes there: nothing left from a career loaded before. */
     memset((uint8_t *)_foreignMarketPlayers + CAREER_ORIG_FOREIGN_LISTING * CAREER_MARKET_ENTRY_SIZE, 0,
            (CAREER_MAX_FOREIGN_LISTING - CAREER_ORIG_FOREIGN_LISTING) * CAREER_MARKET_ENTRY_SIZE);
+    memset(_transferListedPlayerIds, 0, sizeof _transferListedPlayerIds);
     memset(_playersOnTransferMarket, 0, sizeof _playersOnTransferMarket);
     _numPlayersOnTransferMarket = 0;
     memset(_teamSelectionKeyCache, 0, KEYCACHE_CAPACITY);
 #ifdef SWOS_SDL_BUILD
-    _classicNationalHiringRoundSeason = 0;
+    Career_ResetNationalOffers();
     _modernSeasonEndAutosave = 0;
 #endif
+    CareerCards_Reset();
+    ManagerStartingAge = 0;
     load_scalar_table(src, src_size, "career_scalars", s_career_scalars);
-    load_career_transfer_list(src, src_size);
+    s_importTransferListSlots = mjson_find(src, src_size,
+        "$.career_scalars.transfer_list_player_identities", NULL, NULL) != MJSON_TOK_ARRAY;
+    if (s_importTransferListSlots)
+        load_career_transfer_list(src, src_size);
+    else
+        _numPlayersOnTransferMarket = 0;
     PROF_END(scalars, "career-load");
 
     /* Re-lay teamSelectionKeyCache strides host-native AFTER the cache blob
@@ -8603,9 +8639,9 @@ static void apply_semantic_load(const char *src, int src_size)
                        const StructFieldDesc *table; uint32_t orig, max; } offerTabs[3] = {
             { "$.transfer_offer_table", _transferOfferTable, sizeof(TransferOfferEntry), s_transfer_offer_fields, 5, 5 },
             { "$.new_job_offers",       _newJobOffers,        sizeof(JobOffer),           s_job_offer_fields,
-              CAREER_ORIG_JOB_OFFERS, CAREER_MAX_JOB_OFFERS },
+              CAREER_ORIG_JOB_OFFERS, CAREER_JOB_OFFER_STORAGE },
             { "$.job_offers",           _jobOffers,           sizeof(JobOffer),           s_job_offer_fields,
-              CAREER_ORIG_JOB_OFFERS, CAREER_MAX_JOB_OFFERS },
+              CAREER_ORIG_JOB_OFFERS, CAREER_JOB_OFFER_STORAGE },
         };
         for (int t = 0; t < 3; t++) {
             const char *arr = NULL; int arr_len = 0;
@@ -8660,10 +8696,58 @@ static void apply_semantic_load(const char *src, int src_size)
  * expanded roster sidecar, before any of those references are used. */
 static char s_modernCareerSlots[32][MODERN_ID_LEN];
 static size_t s_modernCareerSlotCount;
+static PlayerFile s_legacyListedPlayers[CAREER_MAX_TRANSFER_LIST];
+
+static const PlayerFile *saved_managed_player(unsigned slot)
+{
+    return (const PlayerFile *)((const uint8_t *)&_careerTeam +
+        sizeof(TeamFile) + slot * sizeof(PlayerFile));
+}
+
+/* Older saves lack a projection UUID table. Match the saved player against
+ * the restored roster only when the name and nationality identify one player. */
+static void restore_modern_transfer_list(void)
+{
+    unsigned count = _numPlayersOnTransferMarket;
+    unsigned kept = 0;
+    if (_isNationalSelector)
+        return;
+    for (unsigned i = 0; i < count; ++i) {
+        const PlayerFile *saved = &s_legacyListedPlayers[i];
+        unsigned old_slot = _playersOnTransferMarket[i];
+        unsigned match = 32;
+        for (unsigned slot = 0; slot < _careerNumPlayers && slot < 32; ++slot) {
+            char id[MODERN_ID_LEN];
+            if (!ModernRuntime_PlayerUUID(&_careerTeam, slot, id))
+                continue;
+            if (old_slot < s_modernCareerSlotCount) {
+                if (strcmp(id, s_modernCareerSlots[old_slot]))
+                    continue;
+            } else {
+                const PlayerFile *current = saved_managed_player(slot);
+                if (saved->nationality != current->nationality ||
+                    strncmp((const char *)saved->playerName, (const char *)current->playerName,
+                            sizeof saved->playerName))
+                    continue;
+            }
+            if (match < 32) {
+                match = 32;
+                break;
+            }
+            match = slot;
+        }
+        if (match < 32)
+            _playersOnTransferMarket[kept++] = (uint16_t)match;
+    }
+    _numPlayersOnTransferMarket = (uint16_t)kept;
+}
 
 static void load_modern_career_player_slots(const char *src, int len)
 {
     s_modernCareerSlotCount = 0;
+    if (ModernRuntime_Enabled() && s_importTransferListSlots)
+        for (unsigned i = 0; i < _numPlayersOnTransferMarket; ++i)
+            s_legacyListedPlayers[i] = *saved_managed_player(_playersOnTransferMarket[i]);
     if (!ModernRuntime_Enabled() || _isNationalSelector ||
         _careerNumPlayers < MODERN_MATCH_PLAYERS || _careerNumPlayers > 32)
         return;
@@ -8707,6 +8791,20 @@ int SaveJson_RebindModernCareerSquad(void)
                                            _currentMatchPlayers, s_modernCareerSlotCount);
 }
 #endif
+
+void SaveJson_RestoreTransferList(void)
+{
+    if (s_importTransferListSlots) {
+#ifdef SWOS_SDL_BUILD
+        if (ModernRuntime_Enabled())
+            restore_modern_transfer_list();
+#endif
+        Career_ImportTransferListSlots();
+    } else {
+        Career_RefreshTransferList();
+    }
+    s_importTransferListSlots = 0;
+}
 
 int16_t SaveJson_LoadCareer(uint8_t *filename, const uint8_t *src_unused,
                             uint32_t src_size_unused)
@@ -9076,6 +9174,11 @@ int16_t SaveJson_LoadCareer(uint8_t *filename, const uint8_t *src_unused,
         }
     #undef CAREER_LOAD_REJECT
     }
+    if (!PlayerHistory_Load((const char *)src, (int)src_size)) {
+        mjson_use_index(previous_index);
+        swos_io_free(src);
+        return 1;
+    }
 #endif
     PROF_START(apply_semantic);
     apply_semantic_load((const char *)src, (int)src_size);
@@ -9098,6 +9201,16 @@ int16_t SaveJson_LoadCareer(uint8_t *filename, const uint8_t *src_unused,
     extern void RebuildPointersAfterLoad(void);
     RebuildPointersAfterLoad();
     PROF_END(rebuild_ptrs, "career-load");
+    if (!ManagerStartingAge) {
+        extern uint8_t *GetCurrentSeasonPointer(void);
+        ManagerCareer_Migrate();
+        if (_currentSeasonShowing < CAREER_WINNER_SEASONS)
+            ManagerCareer_Complete((const SeasonInformations *)GetCurrentSeasonPointer());
+    }
+#ifdef SWOS_SDL_BUILD
+    if (!ModernRuntime_Enabled())
+#endif
+        SaveJson_RestoreTransferList();
 
     /* The career mods: each that is on gets its section, or is told there is none. */
     PROF_START(mod_sections);
@@ -10808,11 +10921,49 @@ static int16_t write_tactics_buf(uint8_t *filename, const uint8_t *src)
     return 0;
 }
 
+static int tactics_uint(const char *token, int size, unsigned max, unsigned *out)
+{
+    unsigned value = 0;
+    if (size <= 0 || size > 3)
+        return 0;
+    for (int i = 0; i < size; ++i) {
+        if (token[i] < '0' || token[i] > '9')
+            return 0;
+        value = value * 10 + (unsigned)(token[i] - '0');
+    }
+    if (value > max)
+        return 0;
+    *out = value;
+    return 1;
+}
+
+static int tactics_bytes(const char *src, int size, const char *path,
+                         uint8_t *out, size_t count)
+{
+    const char *array;
+    int length, offset, bytes, type;
+    if (mjson_find(src, size, path, &array, &length) != MJSON_TOK_ARRAY)
+        return 0;
+    int pos = 0;
+    for (size_t i = 0; i < count; ++i) {
+        unsigned value;
+        pos = fast_array_next(array, length, pos, &offset, &bytes, &type);
+        if (!pos || type != MJSON_TOK_NUMBER ||
+            !tactics_uint(array + offset, bytes, UINT8_MAX, &value))
+            return 0;
+        out[i] = (uint8_t)value;
+    }
+    return !fast_array_next(array, length, pos, &offset, &bytes, &type);
+}
+
 static int16_t load_tactics_buf(const char *src, int src_size, uint8_t *dst)
 {
-    long version = 0;
-    if (mjson_get_long(src, src_size, "$.schema_version", &version) <= 0 ||
-        (int)version != SAVE_JSON_SCHEMA_VERSION)
+    const char *token;
+    int length;
+    unsigned version, formation;
+    if (mjson_find(src, src_size, "$.schema_version", &token, &length) != MJSON_TOK_NUMBER ||
+        !tactics_uint(token, length, SAVE_JSON_SCHEMA_VERSION, &version) ||
+        version != SAVE_JSON_SCHEMA_VERSION)
         return 1;
 
     char kind[16] = {0};
@@ -10834,18 +10985,16 @@ static int16_t load_tactics_buf(const char *src, int src_size, uint8_t *dst)
     for (int i = 0; i < 10; i++) {
         char path[64];
         swos_io_snprintf(path, sizeof(path), "$.player_positions[%d]", i);
-        load_bytes_at(src, src_size, path,
-                      dst, offsetof(TeamTactics, positions)
-                            + (size_t)i * sizeof(PlayerPositions),
-                      sizeof(PlayerPositions));
+        if (!tactics_bytes(src, src_size, path, dst + offsetof(TeamTactics, positions)
+                           + (size_t)i * sizeof(PlayerPositions), sizeof(PlayerPositions)))
+            return 1;
     }
 
-    load_bytes_at(src, src_size, "$.pair_ids",
-                  dst, offsetof(TeamTactics, pairIds), 10);
-
-    long num = 0.0;
-    if (mjson_get_long(src, src_size, "$.ball_out_of_play_tactics", &num) > 0)
-        dst[offsetof(TeamTactics, ballOutOfPlayTactics)] = (uint8_t)(int)num;
+    if (!tactics_bytes(src, src_size, "$.pair_ids", dst + offsetof(TeamTactics, pairIds), 10) ||
+        mjson_find(src, src_size, "$.ball_out_of_play_tactics", &token, &length) != MJSON_TOK_NUMBER ||
+        !tactics_uint(token, length, 17, &formation))
+        return 1;
+    dst[offsetof(TeamTactics, ballOutOfPlayTactics)] = (uint8_t)formation;
 
     return 0;
 }
@@ -10854,6 +11003,23 @@ int16_t SaveJson_WriteTactics(uint8_t *filename, const uint8_t *src, uint32_t sr
 {
     if (src_size < SAVE_TAC_DATA_SIZE) return 1;
     return write_tactics_buf(filename, src);
+}
+
+int16_t SaveJson_DecodeTactics(const uint8_t *src, int src_size, uint8_t *dst, uint32_t dst_capacity)
+{
+    if (!src || !dst || src_size <= 0 || dst_capacity < SAVE_TAC_DATA_SIZE)
+        return 1;
+    int end = mjson((const char *)src, src_size, NULL, NULL);
+    if (end <= 0)
+        return 1;
+    for (; end < src_size; ++end)
+        if (src[end] != ' ' && src[end] != '\t' && src[end] != '\r' && src[end] != '\n')
+            return 1;
+    uint8_t parsed[SAVE_TAC_DATA_SIZE];
+    if (load_tactics_buf((const char *)src, src_size, parsed))
+        return 1;
+    memcpy(dst, parsed, sizeof parsed);
+    return 0;
 }
 
 int16_t SaveJson_LoadTactics(uint8_t *filename, uint8_t *dst, uint32_t dst_capacity)
@@ -10865,7 +11031,7 @@ int16_t SaveJson_LoadTactics(uint8_t *filename, uint8_t *dst, uint32_t dst_capac
     if (read_save_file_heap(filename, &src, &src_size) != 0)
         return 1;
 
-    int16_t r = load_tactics_buf((const char *)src, (int)src_size, dst);
+    int16_t r = SaveJson_DecodeTactics(src, (int)src_size, dst, dst_capacity);
     swos_io_free(src);
     return r;
 }

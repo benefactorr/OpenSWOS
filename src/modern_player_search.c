@@ -1,5 +1,9 @@
 /* Career+ search screen backed by the active Modernised UUID rosters. */
 #include "menu_data.h"
+#include "portrait_menu.h"
+#ifdef SWOS_ANDROID_BUILD
+#include "menu_system.h"
+#endif
 #include "menus.h"
 #include "modern_career_runtime.h"
 #include "modern_national.h"
@@ -11,6 +15,20 @@
 #include <string.h>
 
 #define SEARCH_ROWS 10
+#ifdef SWOS_ANDROID_BUILD
+#define SEARCH_CAPACITY PORTRAIT_SEARCH_ROWS
+#define SEARCH_INIT ModernSearchPortraitInit
+static int s_searchPageRows = SEARCH_ROWS;
+static int search_page_rows(void)
+{
+    return s_searchPageRows;
+}
+void ModernSearchPortraitInit(void);
+#else
+#define SEARCH_CAPACITY SEARCH_ROWS
+#define SEARCH_INIT 0
+#define search_page_rows() SEARCH_ROWS
+#endif
 
 typedef enum { SEARCH_WORLD, SEARCH_NATIONAL } SearchMode;
 
@@ -36,7 +54,7 @@ extern void ShowMenu(uint8_t *menu);
 
 static char s_nationalTitle[]="NATIONAL PLAYER SEARCH";
 static char s_title[]="WORLD PLAYER SEARCH";
-static char s_rows[SEARCH_ROWS][75];
+static char s_rows[SEARCH_CAPACITY][75];
 static char s_filterText[35], s_minText[35], s_maxText[35], s_pageText[40];
 static const unsigned s_priceBands[] = {0,100,500,1000,2500,5000,10000,25000,50000,100000,180000};
 /* SWOS positionAndFace bits 5..7: GK RB LB D RW LW M ATT.
@@ -84,7 +102,7 @@ static char s_colHead[]="PLAYER (AGE)         CLUB       POS   VALUE";
     {MENU_CMD_NAV,left,right,up,down}, {MENU_CMD_COLORS,0xE}, \
     {MENU_CMD_TEXT_PTR,0x0,str}, {MENU_CMD_ONSELECT_FIRE,fn}, MENU_CMD_END }
 static SearchMenu s_menu={
-    {0,0,0,SEARCH_FIRST_ROW_ENTRY}, MENU_MARK_BYTE_COORDS,
+    {SEARCH_INIT,SEARCH_INIT,0,SEARCH_FIRST_ROW_ENTRY}, MENU_MARK_BYTE_COORDS,
     {{48,4,-96,14},{MENU_CMD_COLORS,0x17},{MENU_CMD_TEXT_PTR,0,s_title},MENU_CMD_END},
     {{15,63,-28,9},{MENU_CMD_COLORS,0x0},{MENU_CMD_TEXT_PTR,STR_ALIGN_LEFT,s_colHead},MENU_CMD_END},
     BTN(8,23,145, SEARCH_MAX_ENTRY,SEARCH_MIN_ENTRY,SEARCH_EXIT_ENTRY,SEARCH_MAX_ENTRY,s_filterText,search_filter),
@@ -101,7 +119,32 @@ static SearchMenu s_menu={
     MENU_MARK_END_MENU
 };
 
+#ifdef SWOS_NATIVE_PORTRAIT
+uint8_t *ModernSearch_PackedMenu(void) { return (uint8_t *)&s_menu; }
+#endif
+
 static void search_choose(int n) { s_action=1; s_selected=n; SetExitMenuFlag(); }
+#ifdef SWOS_ANDROID_BUILD
+static void search_extra(MenuEntry *entry)
+{
+    search_choose(SEARCH_ROWS + entry->ordinal - SEARCH_EXIT_ENTRY - 1);
+}
+
+void ModernSearchPortraitInit(void)
+{
+    if (Platform_PortraitMenuPreferred())
+        MenuPortrait_InitSearch(SEARCH_FIRST_ROW_ENTRY, s_rows, search_extra);
+}
+#endif
+
+static int search_row_ordinal(int row)
+{
+#ifdef SWOS_ANDROID_BUILD
+    if (search_page_rows() > SEARCH_ROWS)
+        return MenuPortrait_SearchOrdinal(SEARCH_FIRST_ROW_ENTRY, row);
+#endif
+    return SEARCH_FIRST_ROW_ENTRY + row;
+}
 static void search_row0(void){search_choose(0);} static void search_row1(void){search_choose(1);}
 static void search_row2(void){search_choose(2);} static void search_row3(void){search_choose(3);}
 static void search_row4(void){search_choose(4);} static void search_row5(void){search_choose(5);}
@@ -182,7 +225,7 @@ static void build_list(SearchMode mode){
         s_filtered[s_visible++] = i;
     }
     qsort(s_filtered,s_visible,sizeof(s_filtered[0]),compar_player);
-    int total = (s_visible + SEARCH_ROWS - 1) / SEARCH_ROWS;
+    int total = (s_visible + search_page_rows() - 1) / search_page_rows();
     if (!total) total = 1;
     if (s_page >= total) s_page = total - 1;
     snprintf(s_filterText,sizeof(s_filterText),"POSITION: %s",s_posLabel[s_filter]);
@@ -196,8 +239,8 @@ static void build_list(SearchMode mode){
     snprintf(s_maxText,sizeof(s_maxText),"MAX: %s",s_max==10?"ANY":"LIMIT");
     if(s_max!=10)snprintf(s_maxText,sizeof(s_maxText),"MAX: %s", maxValue);
     snprintf(s_pageText,sizeof(s_pageText),"%d MATCHES  %d/%d",s_visible,s_page+1,total);
-    for(int row=0;row<SEARCH_ROWS;row++){
-        int at=s_page*SEARCH_ROWS+row;
+    for(int row=0;row<search_page_rows();row++){
+        int at=s_page*search_page_rows()+row;
         if(at>=s_visible){s_rows[row][0]=0;continue;}
         SearchPlayer *p=&s_players[s_filtered[at]];
         uint8_t val[16];
@@ -218,6 +261,10 @@ static void build_list(SearchMode mode){
 static void show_player_search(SearchMode mode)
 {
     if (!ModernRuntime_Enabled() || !scan_world(mode)) return;
+#ifdef SWOS_ANDROID_BUILD
+    const int classic = PortraitOverrides_PrepareSearch((const uint8_t *)&s_menu, "search/modern");
+    s_searchPageRows = Platform_PortraitMenuPreferred() && !classic ? PORTRAIT_SEARCH_ROWS : SEARCH_ROWS;
+#endif
     s_menu.title.text.textPtr = mode == SEARCH_NATIONAL ? s_nationalTitle : s_title;
     s_filter = s_min = s_page = s_sort = 0;
     s_max = 10;
@@ -226,15 +273,15 @@ static void show_player_search(SearchMode mode)
         build_list(mode);
         if (mode == SEARCH_NATIONAL && focus >= SEARCH_FIRST_ROW_ENTRY &&
             focus <= SEARCH_LAST_ROW_ENTRY &&
-            s_page * SEARCH_ROWS + (int)focus - SEARCH_FIRST_ROW_ENTRY >= s_visible)
+            s_page * search_page_rows() + (int)focus - SEARCH_FIRST_ROW_ENTRY >= s_visible)
             focus = SEARCH_FILTER_ENTRY;
         s_action = 0;
         s_menu.hdr.defaultEntry = focus;
         ShowMenu((uint8_t *)&s_menu);
         if (!s_action || s_action == 6) break;
         if (s_action == 1) {
-            int at = s_page * SEARCH_ROWS + s_selected;
-            focus = SEARCH_FIRST_ROW_ENTRY + s_selected;
+            int at = s_page * search_page_rows() + s_selected;
+            focus = search_row_ordinal(s_selected);
             if (at < s_visible) {
                 SearchPlayer selected = s_players[s_filtered[at]];
                 if (mode == SEARCH_NATIONAL) {
@@ -269,7 +316,7 @@ static void show_player_search(SearchMode mode)
             if (s_page > 0) --s_page;
             focus = SEARCH_PREV_ENTRY;
         } else if (s_action == 5) {
-            if ((s_page + 1) * SEARCH_ROWS < s_visible) ++s_page;
+            if ((s_page + 1) * search_page_rows() < s_visible) ++s_page;
             focus = SEARCH_NEXT_ENTRY;
         }
     }

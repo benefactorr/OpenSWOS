@@ -49,7 +49,9 @@ build/windows/x86_64/menu_mouse.o: src/menu_mouse.c \
  C:/msys64/mingw32/include/SDL2/SDL_version.h \
  C:/msys64/mingw32/include/SDL2/SDL_locale.h \
  C:/msys64/mingw32/include/SDL2/SDL_misc.h include/menu_system.h \
- include/swos_types.h
+ include/swos_types.h include/portrait_menu.h src/player_profile.h \
+ include/game_types.h include/endian_helpers.h include/mjson.h \
+ include/swos_io.h include/modern_roster.h include/game_types.h
 include/swos_platform.h:
 C:/msys64/mingw32/include/SDL2/SDL.h:
 C:/msys64/mingw32/include/SDL2/SDL_main.h:
@@ -103,3 +105,11 @@ C:/msys64/mingw32/include/SDL2/SDL_locale.h:
 C:/msys64/mingw32/include/SDL2/SDL_misc.h:
 include/menu_system.h:
 include/swos_types.h:
+include/portrait_menu.h:
+src/player_profile.h:
+include/game_types.h:
+include/endian_helpers.h:
+include/mjson.h:
+include/swos_io.h:
+include/modern_roster.h:
+include/game_types.h:

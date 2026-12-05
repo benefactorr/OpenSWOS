@@ -15,6 +15,7 @@ typedef struct NationalCandidate {
     PlayerFile player;
     uint16_t club;
     uint16_t slot;
+    size_t rosterIndex;
     char clubName[17];
     char id[MODERN_ID_LEN];
     unsigned score;
@@ -280,6 +281,7 @@ void ModernNational_Refresh(const ModernWorld *world)
             entry->player = player->swos;
             entry->club = team;
             entry->slot = (uint16_t)j;
+            entry->rosterIndex = i;
             memcpy(entry->clubName, club->header.teamName, sizeof entry->clubName - 1);
             entry->clubName[sizeof entry->clubName - 1] = '\0';
             memcpy(entry->id, player->id, sizeof entry->id);
@@ -452,7 +454,8 @@ static int same_callup(const PlayerFile *a, const PlayerFile *b)
         !strncmp((const char *)a->playerName, (const char *)b->playerName, sizeof a->playerName);
 }
 
-unsigned ModernNational_PlayerAge(ModernWorld *world, const TeamFileEx *team, unsigned slot)
+unsigned ModernNational_PlayerSource(ModernWorld *world, const TeamFileEx *team, unsigned slot,
+                                       char id[MODERN_ID_LEN], const ModernRoster **source)
 {
     extern TeamFileEx _careerTeam;
     extern uint16_t _careerNumPlayers, _careerUnavailablePlayerLookupTable[];
@@ -475,8 +478,12 @@ unsigned ModernNational_PlayerAge(ModernWorld *world, const TeamFileEx *team, un
             ModernRuntime_Roster(world, sourceTeam >> 8, sourceTeam & 255);
         if (club && sourceSlot < club->count &&
             (!*clubName || !strncmp(clubName, club->header.teamName, 16)) &&
-            same_callup(member, &club->players[sourceSlot].swos))
+            same_callup(member, &club->players[sourceSlot].swos)) {
+            if (source)
+                *source = club;
+            memcpy(id, club->players[sourceSlot].id, MODERN_ID_LEN);
             return club->players[sourceSlot].age;
+        }
     }
 
     unsigned nat = (uint8_t)member->nationality;
@@ -493,9 +500,28 @@ unsigned ModernNational_PlayerAge(ModernWorld *world, const TeamFileEx *team, un
             ++clubMatches;
         }
     }
-    if (clubMatches == 1)
-        return clubMatch->age;
-    return matches == 1 ? match->age : 0;
+    const NationalCandidate *resolved = clubMatches == 1 ? clubMatch : matches == 1 ? match : NULL;
+    if (!resolved)
+        return 0;
+    if (source && resolved->rosterIndex < world->count) {
+        const ModernRoster *club = &world->clubs[resolved->rosterIndex];
+        if (resolved->slot < club->count && !strcmp(resolved->id, club->players[resolved->slot].id))
+            *source = club;
+    }
+    memcpy(id, resolved->id, MODERN_ID_LEN);
+    return resolved->age;
+}
+
+unsigned ModernNational_PlayerIdentity(ModernWorld *world, const TeamFileEx *team, unsigned slot,
+                                       char id[MODERN_ID_LEN])
+{
+    return ModernNational_PlayerSource(world, team, slot, id, NULL);
+}
+
+unsigned ModernNational_PlayerAge(ModernWorld *world, const TeamFileEx *team, unsigned slot)
+{
+    char id[MODERN_ID_LEN];
+    return ModernNational_PlayerIdentity(world, team, slot, id);
 }
 
 void ModernNational_SnapshotCallups(ModernWorld *world,

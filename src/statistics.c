@@ -7,6 +7,10 @@
 #include "swos_fixed_team_name.h"   /* SWOS_TeamNameCopy: a 17-byte name may have no NUL */
 #include "career_params.h"   /* num_seasons: the career's last season */
 #include "statistics.h"
+#include "manager_career.h"
+#include "blitter.h"
+#include "text_render.h"
+#include <stdio.h>
 #include "translations.h"
 #include "comp_identity.h"
 #include "game_types.h"
@@ -1403,6 +1407,31 @@ void ManagementRecordInit(void)
 }
 
 
+#ifdef SWOS_SDL_BUILD
+void DrawManagementIdentity(MenuEntry *entry)
+{
+    extern void *_charTables[];
+    unsigned age = ManagerAge ? ManagerAge : MANAGER_DEFAULT_AGE;
+    unsigned stars = ManagerCareer_Stars();
+#ifdef SWOS_NATIVE_PORTRAIT
+    extern int PortraitPreview_IsFixture(void);
+    if (PortraitPreview_IsFixture())
+        stars = 3;
+#endif
+    char ageText[20];
+    snprintf(ageText, sizeof ageText, "AGE: %u", age);
+    DrawMenuText(entry->x, entry->y, 2, (uint8_t *)ageText, _charTables[0]);
+    DrawMenuText(entry->x + 72, entry->y, 2, (uint8_t *)"REPUTATION:", _charTables[0]);
+    static const uint8_t star[] = {0x08, 0x08, 0x7F, 0x3E, 0x1C, 0x36, 0x22};
+    for (unsigned i = 0; i < 5; ++i)
+        for (unsigned y = 0; y < sizeof star; ++y)
+            for (unsigned x = 0; x < 7; ++x)
+                if (star[y] & (1u << x))
+                    FillRectangle(entry->x + 134 + i * 11 + x, entry->y + y, 1, 1,
+                                  i < stars ? 15 : 7);
+}
+#endif
+
 /* ================================================================
  * ManagementArrowUpSelect  (SWOS2.s line 57954)
  *
@@ -1848,6 +1877,7 @@ void Career_FillCurrentSeasonInfo(void)
             d1, (uint8_t *)&_euroCupsCompetitionContextBuf, compDef);
         a5->comp4Result = (int8_t)d1;
     }
+    ManagerCareer_Complete(a5);
 }
 
 

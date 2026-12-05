@@ -5,11 +5,12 @@ build/windows/x86_64/career_season.o: src/career_season.c \
  include/modern_world.h include/modern_roster.h include/uefa_coef.h \
  include/world_conti.h include/conti_season.h include/world.h \
  include/career_eurocups.h include/career_init.h include/menu_system.h \
- include/career_status.h include/career_teams.h include/comp_identity.h \
- include/diy_competition.h include/endian_helpers.h include/game_types.h \
- include/swos_platform.h include/job_offers.h include/panic.h \
- include/league_phase.h include/random.h include/statistics.h \
- include/transfer_market.h include/league_playoffs.h \
+ include/career_status.h include/career_cards.h include/career_teams.h \
+ include/comp_identity.h include/diy_competition.h \
+ include/endian_helpers.h include/game_types.h include/swos_platform.h \
+ include/job_offers.h include/panic.h include/league_phase.h \
+ include/random.h include/statistics.h include/transfer_market.h \
+ include/league_playoffs.h \
  include/../third_party/swos-competition-engine/rules/swosrules.h \
  include/world_playoff.h include/world_winners.h include/world_cups.h \
  include/world.h include/states.h include/mod_hooks.h \
@@ -83,6 +84,7 @@ include/career_eurocups.h:
 include/career_init.h:
 include/menu_system.h:
 include/career_status.h:
+include/career_cards.h:
 include/career_teams.h:
 include/comp_identity.h:
 include/diy_competition.h:

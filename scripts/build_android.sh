@@ -3,7 +3,7 @@
 # which builds the game with packaging/mobile/CMakeLists.txt.
 #
 #   scripts/build_android.sh              release APK, signed with OpenSWOS's key -> dist/OpenSWOS-Android.apk
-#   scripts/build_android.sh debug        debug APK (the SDK's debug key)        -> dist/OpenSWOS-Android-debug.apk
+#   scripts/build_android.sh debug        debug APK (the same Career+ key)        -> dist/OpenSWOS-Android-debug.apk
 #   scripts/build_android.sh install      the debug APK onto the connected phone or emulator, and start it
 #   scripts/build_android.sh --release    a public build (the testers' rule compiled out), as build_dist.sh --release
 #
@@ -11,9 +11,8 @@
 # ~/Android/Sdk) with platform 36, NDK 30.0.16248370 and CMake 4.1.2:
 #   sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370" "cmake;4.1.2" "platform-tools"
 #
-# The release key: ~/.openswos-keys (OPENSWOS_KEYS), its passwords in android.env there -- outside the
-# repository, and kept for good: an APK signed with another key will not install over one signed
-# with it. Back that folder up.
+# Both variants use the original Career+ key in ~/.openswos-keys/careerplus.keystore.
+# Set OPENSWOS_KEYS to use another directory. Keep the key outside the checkout and back it up.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -40,15 +39,14 @@ if [ ! -d "$ANDROID_HOME/ndk/30.0.16248370" ]; then
 fi
 export JAVA_HOME ANDROID_HOME PATH="$JAVA_HOME/bin:$PATH" OPENSWOS_TEST_RULES=$TEST_RULES
 
-KEYS="${OPENSWOS_KEYS:-$HOME/.openswos-keys}"
+export OPENSWOS_KEYS="${OPENSWOS_KEYS:-${USERPROFILE:-$HOME}/.openswos-keys}"
+if [ -f "$OPENSWOS_KEYS/android.env" ]; then
+    set -a; . "$OPENSWOS_KEYS/android.env"; set +a
+fi
 mkdir -p dist
 cd packaging/android
 case "$MODE" in
     release)
-        if [ ! -f "$KEYS/android.env" ]; then
-            echo "build_android: no release key in $KEYS (android.env + its keystore)" >&2; exit 3
-        fi
-        set -a; . "$KEYS/android.env"; set +a
         ./gradlew --console=plain assembleRelease
         cp app/build/outputs/apk/release/app-release.apk ../../dist/OpenSWOS-Android.apk
         "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs ../../dist/OpenSWOS-Android.apk \
@@ -65,7 +63,7 @@ case "$MODE" in
         echo "dist/OpenSWOS-Android-debug.apk"
         if [ "$MODE" = install ]; then
             ADB=${ADB:-$ANDROID_HOME/platform-tools/adb}
-            ID=$(sed -n 's/^#define PROJECT_APP_ID *"\(.*\)"/\1/p' ../../include/project_identity.h)
+            ID=$(sed -n 's/^#define PROJECT_ANDROID_APP_ID *"\(.*\)"/\1/p' ../../include/project_identity.h)
             "$ADB" install -r ../../dist/OpenSWOS-Android-debug.apk
             "$ADB" shell am start -n "$ID/net.openswos.game.OpenSWOSActivity"
         fi

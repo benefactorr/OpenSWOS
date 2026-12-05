@@ -41,6 +41,18 @@ static float s_knobX, s_knobY;                  /* (the knob's offset, in output
  * 150 px stick and 112 px FIRE on a 360 px tall landscape phone). */
 typedef struct { float x, y, r; } Circle;
 typedef struct { float x, y, w, h; } Box;
+#ifdef SWOS_ANDROID_BUILD
+extern int InputSDL_TouchThreeButtonActive(void);
+extern void InputSDL_TouchSpecialShot(int kind);
+
+static Circle shot_button(Circle fire, int kind)
+{
+    const float radius = fire.r * 0.63f;
+    return (Circle){fire.x - fire.r * 1.8f,
+                    fire.y + (kind == 1 ? 0.75f : -0.75f) * fire.r, radius};
+}
+#endif
+
 static void layout(int w, int h, Circle *stick, Circle *fire, Box *pause, Box *esc, Box *chat)
 {
     const float u = (float)h / 360.0f;
@@ -142,6 +154,17 @@ void TouchControls_HandleEvent(const SDL_Event *e, int w, int h)
         if (in_box(&pause, x, y)) { s_keyDown[0] = 1; InputSDL_TouchKey(KEY_P); return; }
         if (in_box(&esc, x, y))   { s_keyDown[1] = 1; InputSDL_TouchKey(KEY_ESC); return; }
         if (MatchChat_Active() && in_box(&chat, x, y)) { s_keyDown[2] = 1; MatchChat_ToggleInput(); return; }
+#ifdef SWOS_ANDROID_BUILD
+        if (InputSDL_TouchThreeButtonActive())
+            for (int kind = 1; kind <= 2; ++kind) {
+                const Circle shot = shot_button(fire, kind);
+                const float dx = x - shot.x, dy = y - shot.y;
+                if (dx * dx + dy * dy <= shot.r * shot.r) {
+                    InputSDL_TouchSpecialShot(kind);
+                    return;
+                }
+            }
+#endif
         if (y < h * 0.40f)
             return;                                     /* (the zones: the lower 60 %, as the page's) */
         if (x < w * 0.5f) {
@@ -243,6 +266,24 @@ void TouchControls_Draw(void)
     box(&esc, s_keyDown[1], u);
     /* their marks: PAUSE two bars, ESC a cross */
     const SDL_Color mark = { 255, 255, 255, 191 };
+#ifdef SWOS_ANDROID_BUILD
+    if (InputSDL_TouchThreeButtonActive())
+        for (int kind = 1; kind <= 2; ++kind) {
+            const Circle shot = shot_button(fire, kind);
+            const float d = shot.r * 0.35f;
+            disc(shot.x, shot.y, shot.r, fireUp);
+            ring(shot.x, shot.y, shot.r, 2 * u, edge);
+            if (kind == 1) {
+                Gfx_DrawLine(shot.x - d, shot.y, shot.x + d, shot.y, mark);
+                Gfx_DrawLine(shot.x, shot.y - d, shot.x + d, shot.y, mark);
+                Gfx_DrawLine(shot.x, shot.y + d, shot.x + d, shot.y, mark);
+            } else {
+                Gfx_DrawLine(shot.x, shot.y + d, shot.x, shot.y - d, mark);
+                Gfx_DrawLine(shot.x - d, shot.y, shot.x, shot.y - d, mark);
+                Gfx_DrawLine(shot.x + d, shot.y, shot.x, shot.y - d, mark);
+            }
+        }
+#endif
     {
         const float bh = pause.h * 0.5f, bw = 4 * u, cx = pause.x + pause.w / 2, cy = pause.y + pause.h / 2;
         SDL_FRect b1 = { cx - 2 * bw, cy - bh / 2, bw, bh }, b2 = { cx + bw, cy - bh / 2, bw, bh };

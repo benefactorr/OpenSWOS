@@ -243,6 +243,140 @@ extern DIYCompetitionEx _diyCompetitionStart;
 #define GAME_TYPE_CAREER 4
 #define GAME_TYPE_SEASON 3
 
+/* Team ID, canonical competition, caution/ban, then an endian-neutral
+ * fingerprint of the player's name and nationality. The ID scopes club
+ * discipline separately from call-ups, and survives matchday slot changes. */
+uint8_t _careerCompetitionCards[CAREER_CARD_ROWS][CAREER_CARD_ROW_SIZE];
+static struct {
+    uint16_t teams[2];
+    uint8_t competition;
+    unsigned count;
+    uint8_t cards[64][CAREER_CARD_ROW_SIZE];
+} fixtureCards = { .competition = UINT8_MAX };
+
+static uint8_t cardCompetition(uint8_t id)
+{
+    if (id >= COMPID_uefaTieChampionsLeague && id <= COMPID_uefaTieConferenceLeague)
+        return id - COMPID_uefaTieChampionsLeague;
+    if (id == COMPID_contiTie) return COMPID_contiMain;
+    if (id == COMPID_worldCup2 || comp_is_wc_qualifier(id)) return COMPID_worldCup;
+    if (id == COMPID_europeanChampionships2 || comp_is_ec_qualifier(id))
+        return COMPID_europeanChampionships;
+    if (id == 120 || id == 121) return id - 2; /* English cup auto-advance aliases. */
+    if (id >= COMPID_invitationTournament && id <= COMPID_friendly) return UINT8_MAX;
+    return id;
+}
+
+void CareerCards_Reset(void)
+{
+    memset(_careerCompetitionCards, 0, sizeof _careerCompetitionCards);
+    CareerCards_End(0);
+}
+
+void CareerCards_Begin(uint8_t competition, const TeamFileEx *home, const TeamFileEx *away)
+{
+    CareerCards_End(0);
+    if (_gameType != GAME_TYPE_CAREER || _trainingGame || !home || !away) return;
+    fixtureCards.competition = cardCompetition(competition);
+    fixtureCards.teams[0] = PACK_BE_U16(home->team.countryNumber, home->team.teamOrdinal);
+    fixtureCards.teams[1] = PACK_BE_U16(away->team.countryNumber, away->team.teamOrdinal);
+}
+
+int CareerCards_Active(void)
+{
+    return fixtureCards.competition != UINT8_MAX && _gameType == GAME_TYPE_CAREER && !_trainingGame;
+}
+
+static int fixtureCardTeam(uint16_t team)
+{
+    return CareerCards_Active() && (team == fixtureCards.teams[0] || team == fixtureCards.teams[1]);
+}
+
+static void cardKey(uint8_t key[CAREER_CARD_ROW_SIZE], uint16_t team, const PlayerFile *player)
+{
+    uint64_t hash = UINT64_C(14695981039346656037) ^ (uint8_t)player->nationality;
+    for (unsigned i = 0; i < sizeof player->playerName && player->playerName[i]; ++i)
+        hash = (hash ^ (uint8_t)player->playerName[i]) * UINT64_C(1099511628211);
+    BE_WRITE_U16(key, team);
+    key[2] = fixtureCards.competition;
+    key[3] = 0;
+    for (unsigned i = 0; i < 8; ++i) key[4 + i] = (uint8_t)(hash >> (8 * i));
+}
+
+static int sameCardKey(const uint8_t *left, const uint8_t *right)
+{
+    return !memcmp(left, right, 3) && !memcmp(left + 4, right + 4, 8);
+}
+
+static unsigned cardStatus(uint16_t team, const PlayerFile *player)
+{
+    if (!fixtureCardTeam(team)) return 0;
+    uint8_t key[CAREER_CARD_ROW_SIZE];
+    cardKey(key, team, player);
+    for (unsigned i = 0; i < CAREER_CARD_ROWS && _careerCompetitionCards[i][3]; ++i)
+        if (sameCardKey(_careerCompetitionCards[i], key)) return _careerCompetitionCards[i][3];
+    return 0;
+}
+
+unsigned CareerCards_Ban(uint16_t team, const PlayerFile *player)
+{
+    unsigned status = cardStatus(team, player);
+    return status > 1 ? status - 1 : 0;
+}
+
+unsigned CareerCards_Caution(uint16_t team, const PlayerFile *player)
+{
+    return cardStatus(team, player) == 1;
+}
+
+void CareerCards_Record(uint16_t team, const PlayerFile *player, unsigned games)
+{
+    if (!fixtureCardTeam(team) || TestRules_NoInjuriesCards() || CareerCards_Ban(team, player))
+        return;
+    uint8_t key[CAREER_CARD_ROW_SIZE];
+    cardKey(key, team, player);
+    key[3] = games > 2 ? 3 : games + 1;
+    unsigned i = 0;
+    for (; i < fixtureCards.count; ++i)
+        if (sameCardKey(fixtureCards.cards[i], key)) break;
+    if (i == sizeof fixtureCards.cards / sizeof fixtureCards.cards[0]) return;
+    if (i == fixtureCards.count || key[3] > fixtureCards.cards[i][3])
+        memcpy(fixtureCards.cards[i], key, sizeof key);
+    if (i == fixtureCards.count) ++fixtureCards.count;
+}
+
+void CareerCards_End(int played)
+{
+    if (played && CareerCards_Active() && !TestRules_NoInjuriesCards()) {
+        unsigned count = 0, oldEnd = 0;
+        for (unsigned i = 0; i < CAREER_CARD_ROWS && _careerCompetitionCards[i][3]; ++i) {
+            oldEnd = i + 1;
+            uint8_t *row = _careerCompetitionCards[i];
+            if (row[3] > 1 && row[2] == fixtureCards.competition &&
+                fixtureCardTeam(BE_READ_U16(row)))
+                row[3] = row[3] == 2 ? 0 : row[3] - 1;
+            if (row[3]) {
+                if (count != i) memcpy(_careerCompetitionCards[count], row, CAREER_CARD_ROW_SIZE);
+                ++count;
+            }
+        }
+        for (unsigned i = 0; i < fixtureCards.count; ++i) {
+            const uint8_t *card = fixtureCards.cards[i];
+            unsigned dest = 0;
+            for (; dest < count; ++dest)
+                if (sameCardKey(_careerCompetitionCards[dest], card)) break;
+            if (dest == CAREER_CARD_ROWS) continue;
+            memcpy(_careerCompetitionCards[dest], card, CAREER_CARD_ROW_SIZE);
+            if (dest == count) ++count;
+        }
+        /* Clear the old tail, including removed bans. */
+        while (count < oldEnd)
+            memset(_careerCompetitionCards[count++], 0, CAREER_CARD_ROW_SIZE);
+    }
+    fixtureCards.competition = UINT8_MAX;
+    fixtureCards.count = 0;
+}
+
 /* cardsInjuries bit masks */
 #define CI_CARD_BITS         0x03   /* bits 0-1: card severity */
 #define CI_INJURY_BITS       0x1C   /* bits 2-4: injury severity */
@@ -378,7 +512,7 @@ static void cyclePlayerStatusFlagsForTeam(TeamFileEx *team, uint16_t mode) {
         PlayerFile *pf = &team->players[idx];
         uint8_t ci = pf->cardsInjuries;
 
-        if (mode == 0) {
+        if (_gameType == GAME_TYPE_CAREER || mode == 0) {
             /* Decay injury bits (2-4) */
             uint16_t injury = (uint16_t)ci & CI_INJURY_BITS;
             if (injury == 0)
@@ -565,6 +699,10 @@ void ClearCareerMatchPlayerStatusBucket(void) {
 static uint16_t player_injury_status(PlayerFile *playerFile, int16_t mode) {
     PlayerFile *pf = &playerFile[2];
     uint8_t ci = pf->cardsInjuries;
+    if (_gameType == GAME_TYPE_CAREER) {
+        ci &= ~CI_CARD_BITS; /* Unscoped card bits in older saves have no fixture identity. */
+        mode = 0;
+    }
 
     if (_trainingGame != 0)
         goto check_bucket;
@@ -704,6 +842,10 @@ uint16_t Career_PlayerUnavailable(const PlayerFile *pf, int16_t excludeCardsFlag
     if (TestRules_NoInjuriesCards())
         return 0;
     uint8_t ci = pf->cardsInjuries;
+    if (_gameType == GAME_TYPE_CAREER) {
+        ci &= ~CI_CARD_BITS;
+        excludeCardsFlag = 0;
+    }
 
     /* Check status bucket bits (5-7) */
     uint16_t bucket = (uint16_t)ci & CI_STATUS_BUCKET;
@@ -729,6 +871,18 @@ uint16_t Career_PlayerUnavailable(const PlayerFile *pf, int16_t excludeCardsFlag
         return 1;  /* has card → disabled */
 
     return 0;
+}
+
+uint16_t Career_PlayerUnavailableForTeam(uint16_t team, const PlayerFile *player, int16_t mode)
+{
+    return Career_PlayerUnavailable(player, mode) ||
+        (!TestRules_NoInjuriesCards() && CareerCards_Ban(team, player));
+}
+
+static uint16_t unavailableForFixture(const TeamFileEx *team, const PlayerFile *player, int16_t mode)
+{
+    return Career_PlayerUnavailableForTeam(PACK_BE_U16(team->team.countryNumber, team->team.teamOrdinal),
+                                          player, mode);
 }
 
 /* The two live career-team buffers have 32 physical player slots (16 main
@@ -799,7 +953,7 @@ uint32_t GetNumberOfAvailablePlayers(TeamFileEx *team, int16_t excludeCardsFlag,
         if (!pf) {
             if (!skipVacancies)
                 disabled++;
-        } else if (Career_PlayerUnavailable(pf, excludeCardsFlag)) {
+        } else if (unavailableForFixture(team, pf, excludeCardsFlag)) {
             disabled++;
         } else {
             available++;
@@ -824,7 +978,7 @@ uint32_t GetNumberOfAvailableSubstitutes(TeamFileEx *team, int16_t flag) {
             continue;
         if (((uint16_t)pf->positionAndFace & PF_POSITION_MASK) >> PF_POSITION_SHIFT)
             continue;
-        if (Career_PlayerUnavailable(pf, flag))
+        if (unavailableForFixture(team, pf, flag))
             disabled++;
         else
             goalkeepers++;
@@ -848,7 +1002,7 @@ uint32_t GetNumberOfAvailableStartingPlayers(TeamFileEx *team, int16_t flag) {
             continue;
         if (!(((uint16_t)pf->positionAndFace & PF_POSITION_MASK) >> PF_POSITION_SHIFT))
             continue;
-        if (Career_PlayerUnavailable(pf, flag))
+        if (unavailableForFixture(team, pf, flag))
             disabled++;
         else
             outfield++;
@@ -2697,15 +2851,10 @@ void Career_ApplyPostMatchPlayerStatModsIfCareerTeam(TeamFileEx *team, uint8_t *
  * TrainingMatch_AddTrialPlayerAtPosition.
  * Returns pointer to the new player (for accessing name at offset 79).
  * ================================================================ */
-static const uint8_t trialPlayerPositionTable[] = {3,3,6,6,7,7,0,1,2,4,5,0};
-
 __attribute__((used, externally_visible))
 uint8_t *AddTrialPlayer(void)
 {
-    uint16_t r = Rand();
-    uint16_t posIdx = (uint16_t)((uint16_t)(r * 11) >> 8);
-    uint16_t position = (uint16_t)trialPlayerPositionTable[posIdx];
-    return TrainingMatch_AddTrialPlayerAtPosition(position);
+    return TrainingMatch_AddTrialPlayerAtPosition(CareerParams_TrialPosition(Rand()));
 }
 
 /* ================================================================
@@ -2719,11 +2868,13 @@ uint8_t *AddTrialPlayer(void)
 __attribute__((used, externally_visible))
 uint8_t *TrainingMatch_AddTrialPlayerAtPosition(uint16_t position)
 {
+    if (_careerNumPlayers >= CAREER_TRIAL_CAPACITY || position > 7)
+        return NULL;
     if (ModernRuntime_Enabled()) {
         ModernWorld *world = ModernWorld_Active();
         ModernRoster *roster = ModernRuntime_Roster(world, _careerTeam.team.countryNumber,
                                                    _careerTeam.team.teamOrdinal);
-        if (!roster || !roster->count || roster->count >= 30 || position > 7) return NULL;
+        if (!roster || !roster->count || roster->count >= CAREER_TRIAL_CAPACITY) return NULL;
 
         const PlayerFile *origin = &roster->players[Rand() % roster->count].swos;
         ModernRosterPlayer trial = ModernCareer_NewLoan(world, roster, origin,
@@ -2792,6 +2943,8 @@ uint8_t *TrainingMatch_AddTrialPlayerAtPosition(uint16_t position)
             insertOffset = compBufEx->matchData.cup.roundLegs[0];
         }
         insertOffset += 0x0B;
+        if (insertOffset > _careerNumPlayers)
+            insertOffset = _careerNumPlayers;
     }
 
     /* Shift entries up to make room at insertOffset.
@@ -2831,7 +2984,7 @@ uint8_t *TrainingMatch_AddTrialPlayerAtPosition(uint16_t position)
  * Asm: CheckPlayersLeavingComing (no params)
  *
  * If not national selector and not sacked:
- * - If roster < 30 and 25/256 chance → add trial player, show message
+ * - If roster has room, roll for a trial player and show the arrival message
  * - Otherwise scan roster backwards for trialists ($9B form) and
  *   reserves ($9A form) with small random chance to leave
  * ================================================================ */
@@ -2844,8 +2997,8 @@ void CheckPlayersLeavingComing(void)
         return;
 
     /* Try to add a trial player if roster not full */
-    if (_careerNumPlayers < 30) {
-        if (Rand() < 25) {
+    if (_careerNumPlayers < CAREER_TRIAL_CAPACITY) {
+        if (Rand() < CAREER_TRIAL_CHANCE) {
             uint8_t *newPlayer = AddTrialPlayer();
             if (newPlayer) {
                 PlayerFile *npf = (PlayerFile *)(newPlayer + 76);
@@ -3348,7 +3501,11 @@ void Career_PostMatchUpdate(void)
 
     /* Try up to 100 times to generate enough job offers */
     for (int16_t i = 99; i >= 0; i--) {
-        uint16_t total = _numJobOffers + _numNewJobOffers;
+#ifdef SWOS_SDL_BUILD
+        unsigned total = Career_ClubOfferCount();
+#else
+        unsigned total = _numJobOffers + _numNewJobOffers;
+#endif
         if (total >= target)
             break;
         Career_MaybeGenerateJobOffer();

@@ -34,6 +34,152 @@ KITS = {
     'Away socks colour': (35, 10, 'secondary_socks_color'),
 }
 
+# Exact SWOS kit-number mapping. The first ten indices come from
+# src/team_colors.c (_kTeamColorsTable), verified against the original SWOS
+# table documented by the SWOS United community. The colour values are
+# 12-bit Amiga RGB from Sg_AmigaPaletteMenu in
+# third_party/swosgfx/lib/amiga_palette.c, expanded to 24-bit RGB.
+# Index 10 is Career+'s additional purple (PURPLE_RGB12 in team_colors.c).
+KIT_PATTERNS = ('Plain', 'Coloured sleeves', 'Vertical stripes', 'Hoops')
+SWOS_KIT_PALETTE_INDEX = (1, 2, 3, 6, 10, 11, 12, 13, 14, 15)
+SWOS_MENU_PALETTE_RGB12 = (
+    0x001, 0xAAB, 0xFFF, 0x102, 0x621, 0xA40, 0xF71, 0x667,
+    0x204, 0x445, 0xF00, 0x00F, 0x702, 0x88F, 0x380, 0xFF0,
+)
+KIT_COLOUR_NAMES = (
+    'Grey', 'White', 'Black', 'Orange', 'Red', 'Blue',
+    'Maroon', 'Sky blue', 'Green', 'Yellow', 'Purple',
+)
+
+
+def amiga_rgb12_to_hex(rgb):
+    return '#{:02x}{:02x}{:02x}'.format(
+        ((rgb >> 8) & 15) * 17, ((rgb >> 4) & 15) * 17, (rgb & 15) * 17)
+
+
+KIT_PALETTE = tuple(
+    (name, amiga_rgb12_to_hex(SWOS_MENU_PALETTE_RGB12[slot]))
+    for name, slot in zip(KIT_COLOUR_NAMES[:10], SWOS_KIT_PALETTE_INDEX)
+) + (('Purple', amiga_rgb12_to_hex(0x628)),)
+
+
+def readable_kit_text(hex_colour):
+    red, green, blue = (int(hex_colour[n:n + 2], 16) for n in (1, 3, 5))
+    return '#111111' if (red * 299 + green * 587 + blue * 114) >= 140000 else 'white'
+
+
+def kit_hex(value):
+    return KIT_PALETTE[int(value) % len(KIT_PALETTE)][1]
+
+
+def paint_swos_kit(canvas, fields, prefix):
+    """SWOS-style diagram of the real five-byte shirt/shorts/socks selection.
+
+    The primary shirt colour comes from *stripes_color* in SWOS's game
+    structure; basic_color is the contrasting colour on patterned shirts.
+    """
+    canvas.delete('all')
+    canvas.configure(background='#172e43')
+    get = lambda suffix: int(fields[f'{prefix} {suffix}'].get() or '0')
+    style = get('shirt pattern') & 3
+    main = kit_hex(get('stripe colour'))
+    second = kit_hex(get('shirt colour'))
+    shorts = kit_hex(get('shorts colour'))
+    socks = kit_hex(get('socks colour'))
+    outline = '#061522'
+    # Backdrop and shirt silhouettes, with square pixels reminiscent of SWOS.
+    canvas.create_rectangle(18, 10, 238, 155, fill='#235338', outline='#58856a', width=2)
+    for x in (24, 232):
+        canvas.create_line(x, 12, x, 153, fill='#3b694e')
+    canvas.create_polygon(92, 24, 70, 36, 54, 61, 72, 72, 83, 58,
+                          83, 101, 174, 101, 174, 58, 185, 72, 203, 61,
+                          187, 36, 165, 24, fill=main, outline=outline, width=2)
+    canvas.create_rectangle(84, 25, 173, 100, fill=main, outline='')
+    if style == 1:
+        canvas.create_polygon(92, 24, 70, 36, 54, 61, 72, 72, 84, 53, 84, 25,
+                              fill=second, outline=outline, width=1)
+        canvas.create_polygon(165, 24, 187, 36, 203, 61, 185, 72, 173, 53, 173, 25,
+                              fill=second, outline=outline, width=1)
+    elif style == 2:
+        for a in range(85, 173, 22):
+            canvas.create_rectangle(a, 26, a + 10, 99, fill=second, outline='')
+    elif style == 3:
+        for a in (39, 66, 88):
+            canvas.create_rectangle(84, a, 173, a + 10, fill=second, outline='')
+    canvas.create_line(84, 25, 84, 101, 174, 101, 174, 25, fill=outline, width=2)
+    canvas.create_polygon(117, 24, 141, 24, 136, 32, 122, 32, fill='#172e43', outline=outline)
+    # Shorts, two separate legs, and socks.
+    canvas.create_polygon(91, 106, 166, 106, 160, 131, 133, 131, 128, 120,
+                          122, 131, 96, 131, fill=shorts, outline=outline, width=2)
+    canvas.create_rectangle(100, 135, 119, 148, fill=socks, outline=outline, width=2)
+    canvas.create_rectangle(139, 135, 158, 148, fill=socks, outline=outline, width=2)
+
+
+class KitVisualEditor(ttk.Frame):
+    """Edit a team's original SWOS kit fields, without changing file formats."""
+
+    COLOURS = (('Main shirt', 'stripe colour'), ('Second shirt', 'shirt colour'),
+               ('Shorts', 'shorts colour'), ('Socks', 'socks colour'))
+
+    def __init__(self, parent, prefix, fields):
+        super().__init__(parent, padding=(5, 8))
+        self.prefix = prefix
+        self.fields = fields
+        self.canvas = tk.Canvas(self, width=256, height=165, highlightthickness=0)
+        self.canvas.pack(anchor='center', pady=(0, 8))
+        self.pattern_buttons = []
+        pattern_frame = ttk.LabelFrame(self, text='SHIRT PATTERN')
+        pattern_frame.pack(fill='x', pady=(0, 7))
+        for index, name in enumerate(KIT_PATTERNS):
+            button = ttk.Radiobutton(pattern_frame, text=name, value=str(index),
+                                    variable=fields[f'{prefix} shirt pattern'])
+            button.grid(row=index // 2, column=index % 2, sticky='w', padx=7, pady=3)
+            self.pattern_buttons.append(button)
+        colour_frame = ttk.LabelFrame(self, text='SWOS KIT COLOURS')
+        colour_frame.pack(fill='x')
+        self.colour_buttons = {}
+        for row, (caption, suffix) in enumerate(self.COLOURS):
+            ttk.Label(colour_frame, text=caption).grid(row=row, column=0, sticky='w', padx=8, pady=4)
+            button = tk.Button(colour_frame, relief='raised', width=16, anchor='w',
+                               command=lambda key=suffix: self.pick_colour(key))
+            button.grid(row=row, column=1, sticky='ew', padx=(6, 8), pady=3)
+            self.colour_buttons[suffix] = button
+        colour_frame.columnconfigure(1, weight=1)
+        ttk.Label(self, text='Choose from the game’s 11 kit colours. Changes appear immediately.',
+                  wraplength=270, foreground='#666666').pack(anchor='w', pady=(9, 0))
+        for suffix in ('shirt pattern', 'stripe colour', 'shirt colour', 'shorts colour', 'socks colour'):
+            fields[f'{prefix} {suffix}'].trace_add('write', lambda *_: self.refresh())
+        self.refresh()
+
+    def pick_colour(self, suffix):
+        key = f'{self.prefix} {suffix}'
+        palette = tk.Menu(self, tearoff=False)
+        for index, (name, color) in enumerate(KIT_PALETTE):
+            palette.add_command(label=f'{index:2d}  {name}',
+                                command=lambda value=index: self.fields[key].set(str(value)))
+        button = self.colour_buttons[suffix]
+        palette.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+        palette.grab_release()
+
+    def refresh(self):
+        for suffix, button in self.colour_buttons.items():
+            value = self.fields[f'{self.prefix} {suffix}'].get()
+            try:
+                index = int(value)
+                if not 0 <= index < len(KIT_PALETTE):
+                    raise ValueError()
+                name, color = KIT_PALETTE[index]
+                button.configure(text=f'{name}  ({index})', bg=color,
+                                 fg=readable_kit_text(color),
+                                 activebackground=color)
+            except ValueError:
+                button.configure(text='Select colour', bg='#dddddd', fg='#111111')
+        try:
+            paint_swos_kit(self.canvas, self.fields, self.prefix)
+        except ValueError:
+            self.canvas.delete('all')
+
+
 # _avgTeamValues[:50] and _avgTeamValueBases from the game, in thousands.
 BANDS = (5, 5, 6, 8, 10, 13, 15, 17, 20, 21, 23, 25, 26, 28, 30, 32, 34, 35, 37, 38,
          39, 40, 41, 42, 43, 44, 45, 47, 48, 49, 51, 53, 54, 56, 57, 58, 59, 61, 62, 63,
@@ -479,10 +625,16 @@ class Editor:
         club_box = ttk.Frame(tabs, padding=12)
         tabs.add(player_box, text='Player details')
         tabs.add(club_box, text='Team details')
-        self.club_form = self.form(club_box, {'Team name': None, 'Coach name': None,
-            **{label: tuple(map(str, range(high + 1))) for label, (_, high, _) in KITS.items()}})
-        ttk.Label(club_box, text='Kit selections use the SWOS colour and pattern codes.',
-                  wraplength=290).grid(columnspan=2, pady=8, sticky='w')
+        self.club_form = self.form(club_box, {'Team name': None, 'Coach name': None})
+        # Keep original numerical fields in memory for lossless team-file editing;
+        # the visual controls below replace the old number-only dropdowns.
+        self.kit_vars = {label: tk.StringVar(value='0') for label in KITS}
+        kit_tabs = ttk.Notebook(club_box)
+        kit_tabs.grid(row=2, column=0, columnspan=2, sticky='nsew', pady=(12, 0))
+        for name in ('Home', 'Away'):
+            kit = KitVisualEditor(kit_tabs, name, self.kit_vars)
+            kit_tabs.add(kit, text=f'{name} kit')
+        club_box.rowconfigure(2, weight=1)
         fields = {'Player name': None, 'Position': tuple(POSITIONS.values()), 'Player value': VALUES,
                   'Shirt number': None, 'Nationality code': None, 'Skin and hair': FACE, 'Age': None,
                   **dict.fromkeys(SKILLS, tuple(map(str, range(8))))}
@@ -492,7 +644,7 @@ class Editor:
             columnspan=2, pady=8, sticky='w')
         self.player_base = {}
         self.club_base = {}
-        self.load_form(self.club_form, {})
+        self.load_club_values({})
         self.load_form(self.player_form, {})
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.bind('<Control-s>', lambda _: self.save() if self.db else None)
@@ -542,6 +694,15 @@ class Editor:
     def values(form):
         return {key: row[0].get() for key, row in form.items()}
 
+    def club_values(self):
+        return {**self.values(self.club_form),
+                **{label: var.get() for label, var in self.kit_vars.items()}}
+
+    def load_club_values(self, fields):
+        self.load_form(self.club_form, fields)
+        for label, var in self.kit_vars.items():
+            var.set(fields.get(label, '0'))
+
     def current_value_labels(self):
         return value_labels(7 if self.db.modern else 1)
 
@@ -564,7 +725,7 @@ class Editor:
                 self.player_base = self.player_form_fields(self.player)
                 self.load_form(self.player_form, self.player_base)
         if self.club is not None:
-            current = self.values(self.club_form)
+            current = self.club_values()
             if current != self.club_base:
                 self.db.edit_club(self.club, current)
                 self.show_club_form()
@@ -608,7 +769,7 @@ class Editor:
 
     def show_club_form(self):
         self.club_base = self.db.club_fields(self.club)
-        self.load_form(self.club_form, self.club_base)
+        self.load_club_values(self.club_base)
 
     def choose_club(self, _event):
         selected = self.club_list.selection()
@@ -645,7 +806,7 @@ class Editor:
         if self.db is None:
             return True
         pending = ((self.player is not None and self.values(self.player_form) != self.player_base) or
-                   (self.club is not None and self.values(self.club_form) != self.club_base))
+                   (self.club is not None and self.club_values() != self.club_base))
         if not pending and not self.db.dirty():
             return True
         answer = messagebox.askyesnocancel('Unsaved edits', 'Save your changes before continuing?', parent=self.root)
@@ -697,7 +858,7 @@ class Editor:
         self.player_form['Player value'][1].configure(values=self.current_value_labels())
         self.age_note.set('Age is stored per player.' if db.modern else
             'Historical ages are shared by exact player name. An empty age has no CSV override.')
-        self.load_form(self.club_form, {})
+        self.load_club_values({})
         self.load_form(self.player_form, {})
         self.club_query.set('')
         self.player_query.set('')
