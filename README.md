@@ -15,9 +15,14 @@ For full credits, scroll below!
 
 ## What's New in Career+ V6
 
-Save game optimisation; better names for res/trial players; more realistic squad numbers; manager's profile screen with honours
+- Optimised and compressed save files, significantly reducing their size.
+- Improved name generation for RES and TRIAL players.
+- More realistic squad number assignments.
+- New Manager Profile screen featuring reputation, career records, record transfer fees and honours.
 
-![More statistics!](docs/images/screenshots/Screenshot 2026-12-25 110840.png) | ![Honours](docs/images/screenshots/Screenshot 2026-12-25 110853) |
+| Manager Profile | Career Honours |
+| :---: | :---: |
+| ![Manager Profile](docs/images/screenshots/Screenshot%202026-12-25%20110840.png) | ![Career Honours](docs/images/screenshots/Screenshot%202026-12-25%20110853.png) |
 
 ### New in V5: Player Profiles and Manager Reputation
 
