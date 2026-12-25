@@ -1,4 +1,4 @@
-# OpenSWOS Career+ V5
+# OpenSWOS Career+ V6
 
 **Two football worlds. 1996/97 and 2026/27.**
 
@@ -6,18 +6,23 @@ OpenSWOS Career+ is an unofficial modification of OpenSWOS that significantly ex
 
 Players would grow older and retire, clubs would buy and sell footballers, national teams would change, new generations would emerge, and you could look back at decades of football history!
 
-V5 brings together all previous Career+ improvements into one unified game, with two playable databases: **1996/97 and 2026/27**. It also brings players' profiles, histories, manager reputation, manager ageing, etc.
+V6 brings together all previous Career+ improvements into one unified game, with two playable databases: **1996/97 and 2026/27**. It also brings players' profiles, histories, manager reputation, manager ageing, etc.
 
 Credits for 2026/27 database go to Aminta! He created the realistic league structures which was used here and allowed me to port it for this mod!
 https://github.com/aminta/swos-9697-mod
 
 For full credits, scroll below!
 
-## What's New in Career+ V5
+## What's New in Career+ V6
+
+Save game optimisation; better names for res/trial players; more realistic squad numbers; manager's profile screen with honours
+
+![More statistics!](docs/images/screenshots/Screenshot 2026-12-25 110840.png) | ![Honours](docs/images/screenshots/Screenshot 2026-12-25 110853) |
+
+### New in V5: Player Profiles and Manager Reputation
 
 Career+ V5 introduces individual player profiles, persistent career statistics and a human manager progression system, alongside further improvements to AI squad management and career gameplay.
 
-### New in V5: Player Profiles and Manager Reputation
 
 ![To access profiles, click on their heads!](docs/images/screenshots/Screenshot%202026-12-05%20080343.png)
 
